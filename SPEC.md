@@ -1,0 +1,42 @@
+# UniTodo 产品规格与 Windows 交接
+
+## 产品目标
+
+UniTodo 是自用的、以 Vim 为主要交互方式的离线 Todo。支持 Ubuntu、Windows、Android 和 CLI。核心场景是在桌面置顶窗里快速记录和勾选任务、在手机桌面处理待办，以及把任务列表一键复制为 Markdown。单用户通过一台 HTTPS 同步服务连接自己的设备。
+
+## 功能与交互
+
+- 创建、编辑、完成、恢复、删除和撤销。任务有标题、可选备注和标签，支持手工排序、搜索和完成状态过滤。
+- 编辑立即写本地 SQLite，编辑与同步队列处于同一事务。桌面在窗口可见时定期同步，获得焦点及完成编辑时尝试同步。命令行通过 `todo sync` 主动同步。
+- 桌面有完整窗口、透明置顶浮窗和快速录入。浮窗顶部可拖动，正常点击标题可选中任务，复选框和 `x` 切换完成状态。全局快捷键呼出浮窗或快速录入，回车提交录入，Esc 取消。
+- Vim 键位包括 `j/k`、`gg/G`、`Ctrl+d/u`、`i`、`o/O`、`dd`、`x`、`u`、`J/K`、`yy`、`p`、`v`、`/`、`n/N` 和命令模式。桌面和 TUI 共用键位和选择逻辑。
+- `todo copy`、桌面 **Copy** 和 `:yank all` 复制 Markdown checkbox 列表。Markdown 导入导出交换标题和完成状态，完整的任务数据可用 SQLite 备份。
+- Android 采用原生 Kotlin、XML Views 和 RemoteViews。小组件支持横向和纵向调整尺寸、点左侧复选框完成、刷新和打开快速录入窗。点击标题保留任务的完成状态。
+
+## 代码结构
+
+| 路径 | 内容 |
+|---|---|
+| `core/` | C++20 任务模型、SQLite、同步、Markdown、Vim 键位和选择状态 |
+| `cli/` | CLI11 命令行和 FTXUI 界面，平台剪贴板适配 |
+| `desktop/` | 共享 Qt Widgets 界面、单实例和 Windows 全局快捷键 |
+| `android/` | Android 本地数据、WorkManager、原生 Activity 和 AppWidget |
+| `server/` | cpp-httplib HTTPS 服务和服务端入口 |
+| `protocol/sync.md` | 跨客户端的数据结构、字段合并、分页和重试语义 |
+
+Windows 桌面和 CLI 使用同一 C++ 核心与默认数据目录 `%LOCALAPPDATA%\UniTodo`。Qt Widgets 负责渲染，置顶使用原生窗口标志，全局快捷键使用 Win32 `RegisterHotKey`，CLI 剪贴板使用 Windows Unicode API。同步协议按字段合并，服务器用递增 revision 保证游标顺序。客户端验证 TLS 和服务端身份，凭据只写用户数据目录。
+
+## Windows 首次验收
+
+使用 Visual Studio 2022、Qt 6 的 MSVC x64 版本和 vcpkg。按 [README](README.md) 运行 [构建脚本](scripts/build-windows.ps1)，先验证 Release 编译、CTest 以及带 Qt 插件和 DLL 的安装包。Ubuntu 的构建结果覆盖共享代码，Windows 真机需要完成以下验收。
+
+1. 干净环境运行 `unitodo.exe` 和 `todo.exe`。中文输入、Unicode 标题和路径、Markdown 文本以及 CLI 列表可正常使用。桌面与 CLI 同时编辑时使用同一任务库。
+2. `Win+Shift+T` 唤出或隐藏半透明浮窗。切换到 IDE 或终端后，浮窗保持在上层。拖动标题区域、切换完整窗口，核对两个模式的位置保存和不同显示缩放下的交互。
+3. `Win+Shift+A` 唤出快速录入，回车只添加一次，Esc 取消。窗口隐藏后验证通知区域入口和快捷键。测试系统快捷键冲突时的行为。
+4. 测试 Vim 移动、选中范围、删除和撤销、手动排序、搜索、`yy` 和 **Copy**。从剪贴板粘贴包含中文和已完成任务的 Markdown。
+5. 验证 Windows 与另一端的 HTTPS 同步，包括私有 CA、断网编辑后重连、同一任务上分别改标题和勾完成、删除传播。有独立的环境变量或 `--data-dir` 可建立验收数据库。
+6. 记录 CLI 启动、桌面闲置内存与 CPU，以及打包体积。参考目标为 CLI 冷启动 50 ms 内，CLI 文件 5 MB 内，桌面闲置内存 30 MB 左右。Ubuntu 实测 Qt 桌面约 52 MiB PSS，Windows 需要单独测量。
+
+## 公共仓库与本地配对
+
+源代码与构建脚本可以公开。配对使用独立的私有 HTTPS 地址、Token 和按需配发的 CA 证书。用用户数据目录或设备本地设置注入配对；测试和演示请使用独立数据目录。Windows 使用发布者侧的实际 Qt 和 vcpkg 安装路径。

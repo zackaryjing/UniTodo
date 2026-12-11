@@ -1,0 +1,91 @@
+#pragma once
+
+#include "network.hpp"
+#include "vim.hpp"
+
+#include <QDialog>
+#include <QSettings>
+#include <QWidget>
+
+#include <functional>
+
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QThread;
+class QTimer;
+class QToolButton;
+
+namespace todo {
+
+class Window : public QWidget {
+public:
+    explicit Window(std::filesystem::path directory);
+    ~Window() override;
+
+    void dispatch(const QString& command);
+    bool eventFilter(QObject* object, QEvent* event) override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
+
+private:
+    enum class Input { none, add, below, above, edit, search, command };
+
+    void refresh(std::string_view prefer = {});
+    void refresh_selection();
+    void update_status();
+    void message(const QString& text);
+    void set_pinned(bool pinned);
+    void present(QWidget* window);
+    void quick_add();
+    void prompt(Input input);
+    void cancel_prompt();
+    void accept_prompt();
+    void action(Action action);
+    void command(const Command& command);
+    void changed(std::string_view prefer = {});
+    void start_sync(bool manual = false);
+    void details();
+    void settings();
+    void import_file();
+    void backup();
+    void copy_tasks(const std::vector<Task>& tasks);
+    void guarded(const std::function<void()>& work);
+
+    std::filesystem::path directory_;
+    Store store_;
+    TaskView view_;
+    Keymap keys_;
+    QSettings preferences_;
+    QListWidget* list_ = nullptr;
+    QWidget* header_ = nullptr;
+    QWidget* prompt_row_ = nullptr;
+    QLabel* prompt_label_ = nullptr;
+    QLineEdit* input_ = nullptr;
+    QLabel* mode_ = nullptr;
+    QLabel* status_ = nullptr;
+    QLabel* search_status_ = nullptr;
+    QToolButton* pending_ = nullptr;
+    QToolButton* all_ = nullptr;
+    QToolButton* completed_ = nullptr;
+    QToolButton* pin_button_ = nullptr;
+    QTimer* poll_ = nullptr;
+    QTimer* sync_soon_ = nullptr;
+    QThread* sync_worker_ = nullptr;
+    QDialog* quick_ = nullptr;
+    std::int64_t data_version_ = 0;
+
+    Input input_mode_ = Input::none;
+    std::string input_id_;
+    QString transient_;
+    QString sync_error_;
+    bool pinned_ = false;
+    bool syncing_ = false;
+    bool queued_sync_ = false;
+    double opacity_ = 0.89;
+};
+
+}

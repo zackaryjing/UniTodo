@@ -1,0 +1,31 @@
+<resources>
+    <color name="background">#121C19</color>
+    <color name="surface">#1A2A24</color>
+    <color name="line">#365047</color>
+    <color name="text">#ECF5F0</color>
+    <color name="secondary">#A9C1B5</color>
+    <color name="accent">#A0E6C5</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/secondary</item>
+    </style>
+    <style name="QuickTheme" parent="android:style/Theme.Material.Dialog">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@drawable/widget_background</item>
+        <item name="android:windowMinWidthMajor">80%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/secondary</item>
+    </style>
+</resources>

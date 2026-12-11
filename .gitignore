@@ -1,0 +1,23 @@
+/build*/
+/.cache/
+/.idea/
+/CMakeUserPresets.json
+/android/.gradle/
+/android/local.properties
+/android/**/build/
+*.apk
+*.sqlite*
+*.pem
+*.p12
+
+__pycache__/
+
+# Pairing, signing and local credentials
+sync.json
+.env
+.env.*
+*.key
+*.jks
+*.keystore
+*.pfx
+*.crt

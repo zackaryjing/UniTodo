@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:minHeight="52dp" android:background="@drawable/task_row"
+    android:gravity="center_vertical" android:orientation="horizontal">
+    <CheckBox android:id="@+id/task_check" android:layout_width="48dp" android:layout_height="48dp"
+        android:paddingStart="6dp" android:buttonTint="@color/accent" android:contentDescription="Toggle completion" />
+    <LinearLayout android:id="@+id/task_body" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical" android:paddingEnd="6dp"
+        android:paddingTop="10dp" android:paddingBottom="10dp">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="16sp" />
+        <TextView android:id="@+id/tags" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="2dp" android:textColor="@color/secondary" android:textSize="12sp" />
+    </LinearLayout>
+    <Button android:id="@+id/task_menu" style="?android:attr/borderlessButtonStyle"
+        android:layout_width="43dp" android:layout_height="48dp"
+        android:minWidth="0dp" android:text="⋯" android:textSize="20sp" android:contentDescription="Task actions" />
+</LinearLayout>
