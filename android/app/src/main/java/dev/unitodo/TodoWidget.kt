@@ -42,8 +42,10 @@ class TodoWidget : AppWidgetProvider() {
                 SyncWorker.request(context)
             }
             QUICK_ADD -> {
-                val quickAdd = Intent(context, QuickActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                val quickAdd = Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(EXTRA_QUICK_ADD, true)
                 val transitions = ActivityOptions.makeCustomAnimation(context, 0, 0)
                 context.startActivity(quickAdd, transitions.toBundle())
             }

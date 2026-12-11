@@ -16,16 +16,4 @@
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/secondary</item>
     </style>
-    <style name="QuickTheme" parent="android:style/Theme.Material.Dialog">
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:windowBackground">@drawable/widget_background</item>
-        <item name="android:windowMinWidthMajor">80%</item>
-        <item name="android:windowMinWidthMinor">88%</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowAnimationStyle">@null</item>
-        <item name="android:windowDisablePreview">true</item>
-        <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:textColorPrimary">@color/text</item>
-        <item name="android:textColorSecondary">@color/secondary</item>
-    </style>
 </resources>

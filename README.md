@@ -47,7 +47,7 @@ ctest --test-dir build --output-on-failure
 
 Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。执行 `scripts/build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，使用实际的安装路径。构建输出在 `build-windows/package/bin`。运行 `unitodo.exe` 后可用 `Win+Shift+T` 和 `Win+Shift+A` 唤出浮窗或快速添加。用 `unitodo.exe --background` 启动通知区域入口。全局快捷键的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `toggleKey` 与 `quickKey` 字符串值中修改。
 
-Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。在应用菜单中选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和快速添加。Android 在前台定期触发同步，后台通过 WorkManager 调度。
+Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。在应用菜单中选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和新增；新增会打开完整应用，在任务列表上方显示输入框。在 OriginOS 上，请把 UniTodo 应用图标放在与小组件同一页桌面，或放入 Dock；否则从应用返回桌面时可能播放整页缩放的兜底动画。Android 在前台定期触发同步，后台通过 WorkManager 调度。小组件动效和快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
 
 ## 同步
 

@@ -11,6 +11,22 @@
             android:layout_width="48dp" android:layout_height="48dp"
             android:text="⋯" android:textSize="22sp" android:contentDescription="Task options" />
     </LinearLayout>
+    <LinearLayout android:id="@+id/quick_add" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:background="@drawable/widget_background"
+        android:orientation="vertical" android:padding="14dp" android:layout_marginBottom="6dp"
+        android:visibility="gone">
+        <EditText android:id="@+id/quick_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:hint="New task" android:inputType="textCapSentences"
+            android:imeOptions="actionDone" android:singleLine="true" android:minHeight="48dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="end" android:orientation="horizontal">
+            <Button android:id="@+id/quick_cancel" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="48dp" android:text="Cancel" />
+            <Button android:id="@+id/quick_save" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="48dp" android:text="Add"
+                android:textColor="@color/accent" />
+        </LinearLayout>
+    </LinearLayout>
     <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="48dp"
         android:hint="Search tasks or #tag" android:inputType="text" android:maxLines="1"
         android:imeOptions="actionSearch" android:paddingStart="8dp" />

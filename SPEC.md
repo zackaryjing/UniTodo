@@ -11,7 +11,7 @@ UniTodo 是自用的、以 Vim 为主要交互方式的离线 Todo。支持 Ubun
 - 桌面有完整窗口、透明置顶浮窗和快速录入。浮窗顶部可拖动，正常点击标题可选中任务，复选框和 `x` 切换完成状态。全局快捷键呼出浮窗或快速录入，回车提交录入，Esc 取消。
 - Vim 键位包括 `j/k`、`gg/G`、`Ctrl+d/u`、`i`、`o/O`、`dd`、`x`、`u`、`J/K`、`yy`、`p`、`v`、`/`、`n/N` 和命令模式。桌面和 TUI 共用键位和选择逻辑。
 - `todo copy`、桌面 **Copy** 和 `:yank all` 复制 Markdown checkbox 列表。Markdown 导入导出交换标题和完成状态，完整的任务数据可用 SQLite 备份。
-- Android 采用原生 Kotlin、XML Views 和 RemoteViews。小组件支持横向和纵向调整尺寸、点左侧复选框完成、刷新和打开快速录入窗。点击标题保留任务的完成状态。
+- Android 采用原生 Kotlin、XML Views 和 RemoteViews。小组件支持横向和纵向调整尺寸、点左侧复选框完成、刷新和新增；新增会打开完整应用，在任务列表上方显示输入框。点击标题保留任务的完成状态。在 OriginOS 上，应用图标与小组件同页（或放在 Dock）可避免从应用返回桌面时的兜底缩放动画。小组件动效与快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
 
 ## 代码结构
 

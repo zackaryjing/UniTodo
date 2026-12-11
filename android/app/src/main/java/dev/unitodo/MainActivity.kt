@@ -20,6 +20,9 @@ import android.text.TextWatcher
 import android.text.Editable
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -34,6 +37,8 @@ import java.io.File
 private const val IMPORT_MARKDOWN = 1
 private const val IMPORT_CONFIG = 2
 private const val BACKUP = 3
+private const val QUICK_ADD_VISIBLE = "quick_add_visible"
+internal const val EXTRA_QUICK_ADD = "dev.unitodo.EXTRA_QUICK_ADD"
 
 class MainActivity : Activity() {
     private val store by lazy { Store.open(this) }
@@ -44,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private var visibleTasks = emptyList<Task>()
     private var filter = R.id.pending
+    private lateinit var quickAdd: View
+    private lateinit var quickTitle: EditText
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { refresh() }
     }
@@ -90,7 +97,14 @@ class MainActivity : Activity() {
         status = findViewById(R.id.status)
         tasks.adapter = adapter
         tasks.emptyView = findViewById(R.id.empty)
-        findViewById<View>(R.id.add).setOnClickListener { startActivity(Intent(this, QuickActivity::class.java)) }
+        quickAdd = findViewById(R.id.quick_add)
+        quickTitle = findViewById(R.id.quick_title)
+        findViewById<View>(R.id.quick_cancel).setOnClickListener { hideQuickAdd() }
+        findViewById<View>(R.id.quick_save).setOnClickListener { saveQuickAdd() }
+        quickTitle.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { saveQuickAdd(); true } else false
+        }
+        findViewById<View>(R.id.add).setOnClickListener { showQuickAdd() }
         findViewById<View>(R.id.menu).setOnClickListener(::mainMenu)
         filters.setOnCheckedChangeListener { _, button -> filter = button; refresh() }
         search.addTextChangedListener(object : TextWatcher {
@@ -98,6 +112,77 @@ class MainActivity : Activity() {
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) { refresh() }
             override fun afterTextChanged(text: Editable?) = Unit
         })
+        if (state == null) handleQuickAddIntent(intent)
+        else if (state.getBoolean(QUICK_ADD_VISIBLE, false)) showQuickAdd()
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                if (::quickAdd.isInitialized && quickAdd.visibility == View.VISIBLE) hideQuickAdd()
+                else finish()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleQuickAddIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(QUICK_ADD_VISIBLE, ::quickAdd.isInitialized && quickAdd.visibility == View.VISIBLE)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (::quickAdd.isInitialized && quickAdd.visibility == View.VISIBLE) hideQuickAdd()
+        else super.onBackPressed()
+    }
+
+    private fun handleQuickAddIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_QUICK_ADD, false) == true) {
+            intent.removeExtra(EXTRA_QUICK_ADD)
+            showQuickAdd()
+        }
+    }
+
+    private fun showQuickAdd() {
+        quickAdd.visibility = View.VISIBLE
+        quickTitle.error = null
+        quickTitle.requestFocus()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        quickTitle.post {
+            getSystemService(InputMethodManager::class.java)
+                .showSoftInput(quickTitle, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun hideQuickAdd() {
+        quickTitle.setText("")
+        quickTitle.error = null
+        quickTitle.clearFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(quickTitle.windowToken, 0)
+        quickAdd.visibility = View.GONE
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED)
+    }
+
+    private fun saveQuickAdd() {
+        val title = quickTitle.text.toString().trim()
+        if (title.isEmpty()) {
+            quickTitle.error = "Enter a task title"
+            return
+        }
+        try {
+            store.add(listOf(Draft(title)))
+            hideQuickAdd()
+            refresh()
+            TodoWidget.updateAll(this)
+            SyncWorker.request(this)
+        } catch (error: Exception) {
+            quickTitle.error = error.message ?: "Could not save task"
+        }
     }
 
     override fun onResume() {
