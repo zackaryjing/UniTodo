@@ -6,31 +6,44 @@
 namespace todo {
 
 Action Keymap::feed(std::string_view key) {
-    const char previous = prefix_;
-    prefix_ = 0;
-    if (previous == 'g' && key == "g") return Action::first;
-    if (previous == 'd' && key == "d") return Action::remove;
-    if (previous == 'y' && key == "y") return Action::yank;
-    if (key == "g" || key == "d" || key == "y") {
-        prefix_ = key.front();
+    const auto previous = prefix_;
+    reset();
+    if (previous == "g" && key == "g") return Action::first;
+    if ((previous == "y" || previous == "Space") && key == "y") return Action::yank;
+    if (previous == "va" && key == "g") return Action::yank_all;
+    if (previous == "v" && key == "a") {
+        prefix_ = "va";
         return Action::none;
+    }
+    for (std::string_view prefix : {"g", "y", "v", "Space"}) {
+        if (key == prefix) {
+            prefix_ = prefix;
+            return Action::none;
+        }
     }
     static constexpr std::pair<std::string_view, Action> bindings[] = {
         {"j", Action::down}, {"k", Action::up}, {"Down", Action::down},
         {"Up", Action::up}, {"Home", Action::first}, {"End", Action::last},
         {"G", Action::last}, {"Ctrl+d", Action::page_down}, {"Ctrl+u", Action::page_up},
-        {"PageDown", Action::page_down}, {"PageUp", Action::page_up}, {"i", Action::edit},
-        {"Enter", Action::edit}, {"o", Action::below}, {"O", Action::above},
-        {"x", Action::toggle}, {"Space", Action::toggle}, {"u", Action::undo},
+        {"PageDown", Action::page_down}, {"PageUp", Action::page_up}, {"e", Action::edit},
+        {"Enter", Action::toggle}, {"o", Action::below}, {"O", Action::above},
+        {"u", Action::undo},
+        {"H", Action::previous_filter}, {"L", Action::next_filter},
         {"J", Action::move_down}, {"K", Action::move_up}, {"p", Action::paste},
-        {"v", Action::visual}, {"/", Action::search}, {"n", Action::next},
+        {"V", Action::visual}, {"/", Action::search}, {"n", Action::next},
         {"N", Action::previous}, {":", Action::command}, {"Esc", Action::escape},
-        {"a", Action::add}, {"Delete", Action::remove}
+        {"a", Action::add}, {"d", Action::remove}, {"Delete", Action::remove}, {"R", Action::sync}
     };
     for (const auto& [binding, action] : bindings) {
         if (key == binding) return action;
     }
     return Action::none;
+}
+
+Filter cycle_filter(Filter current, bool backwards) {
+    constexpr std::array filters{Filter::pending, Filter::all, Filter::completed};
+    auto index = std::find(filters.begin(), filters.end(), current) - filters.begin();
+    return filters[(index + (backwards ? 2 : 1)) % filters.size()];
 }
 
 void TaskView::reload(std::string_view prefer) {

@@ -70,22 +70,22 @@ public:
     explicit Hotkeys(todo::Window& window) : window_(window) {
         QSettings settings;
         if (settings.value("globalHotkeys", true).toBool()) {
-            toggle_ = register_key(10, settings.value("toggleKey", "T").toString());
-            quick_ = register_key(11, settings.value("quickKey", "A").toString());
+            focus_ = register_key(10, settings.value("toggleKey", "U").toString());
+            quick_ = register_key(11, settings.value("quickKey", "N").toString());
         }
         qApp->installNativeEventFilter(this);
     }
 
     ~Hotkeys() override {
         qApp->removeNativeEventFilter(this);
-        if (toggle_) UnregisterHotKey(nullptr, 10);
+        if (focus_) UnregisterHotKey(nullptr, 10);
         if (quick_) UnregisterHotKey(nullptr, 11);
     }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override {
         const auto* event = static_cast<MSG*>(message);
         if (event->message != WM_HOTKEY || (event->wParam != 10 && event->wParam != 11)) return false;
-        window_.dispatch(event->wParam == 10 ? "toggle" : "quick");
+        window_.dispatch(event->wParam == 10 ? "show" : "quick");
         return true;
     }
 
@@ -93,11 +93,11 @@ private:
     bool register_key(int id, QString key) {
         key = key.trimmed().toUpper();
         if (key.size() != 1 || key.front() < QChar('A') || key.front() > QChar('Z')) return false;
-        return RegisterHotKey(nullptr, id, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, key.front().unicode());
+        return RegisterHotKey(nullptr, id, MOD_WIN | MOD_ALT | MOD_NOREPEAT, key.front().unicode());
     }
 
     todo::Window& window_;
-    bool toggle_ = false;
+    bool focus_ = false;
     bool quick_ = false;
 };
 #endif
@@ -132,14 +132,15 @@ int main(int argc, char** argv) {
     options.addVersionOption();
     options.addOption({"show", "Show the task window"});
     options.addOption({"full", "Show the full task window"});
-    options.addOption({"toggle", "Toggle the floating window"});
+    options.addOption({"toggle", "Show or focus the task window, or hide it when focused"});
+    options.addOption({"pin", "Toggle whether the task window stays on top"});
     options.addOption({"quick", "Open quick add"});
-    options.addOption({"background", "Start in the notification area"});
+    options.addOption({"background", "Start without opening a window"});
     options.addOption({"data-dir", "Use a separate local data directory", "directory"});
     options.process(application);
 
     QString command = "show";
-    for (const char* option : {"full", "toggle", "quick", "background"}) {
+    for (const char* option : {"full", "toggle", "pin", "quick", "background"}) {
         if (options.isSet(option)) command = option;
     }
 
@@ -169,7 +170,8 @@ int main(int argc, char** argv) {
                 auto receive = [connection, &window] {
                     if (!connection->canReadLine()) return;
                     auto line = connection->readLine(64).trimmed();
-                    if (line == "show" || line == "full" || line == "toggle" || line == "quick" || line == "background") {
+                    if (line == "show" || line == "full" || line == "toggle" || line == "pin" ||
+                        line == "quick" || line == "background") {
                         window.dispatch(QString::fromLatin1(line));
                     }
                     connection->disconnectFromServer();

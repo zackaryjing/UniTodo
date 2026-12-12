@@ -5,6 +5,7 @@ project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=${1:-"$project/build"}
 prefix=${UNITODO_PREFIX:-"$HOME/.local"}
 data_home=${XDG_DATA_HOME:-"$HOME/.local/share"}
+config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
 
 if [ ! -x "$build_dir/unitodo" ] || [ ! -x "$build_dir/todo" ]; then
     cmake -S "$project" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release -DUNITODO_SERVER=OFF
@@ -31,6 +32,17 @@ Actions=QuickAdd;
 [Desktop Action QuickAdd]
 Name=Quick add
 Exec="$desktop_exe" --quick
+DESKTOP
+
+install -d "$config_home/autostart"
+cat > "$config_home/autostart/unitodo.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=UniTodo
+Exec="$desktop_exe" --background
+TryExec=$prefix/bin/unitodo
+Icon=checkbox-checked-symbolic
+Terminal=false
 DESKTOP
 
 case "${XDG_CURRENT_DESKTOP:-}" in

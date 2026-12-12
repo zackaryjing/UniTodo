@@ -4,20 +4,24 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QScreen>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QMouseEvent>
 #include <QFrame>
@@ -27,12 +31,21 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QWindow>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
+
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+#include <QtGui/qguiapplication_platform.h>
+#include <xcb/xcb.h>
+#endif
 
 namespace todo {
 namespace {
@@ -46,7 +59,7 @@ const QString window_style = QStringLiteral(R"css(
     QLabel#brand { font-size: 20px; font-weight: 650; color: #ebf5ef; }
     QLabel#summary { color: #a4b6b0; }
     QLabel#mode { color: #8be0ba; }
-    QLabel#sync { color: #abbbb4; }
+    QLabel#status { color: #abbbb4; }
     QLabel#empty { color: #92a49d; }
     QDialog { background: #182220; }
     QToolButton, QPushButton {
@@ -61,6 +74,7 @@ const QString window_style = QStringLiteral(R"css(
         background: transparent; padding: 4px 8px; font-size: 15px;
     }
     QToolButton#chrome:hover { background: #32413b; }
+    QToolButton#chrome:checked { color: #adf3d2; background: #263e35; }
     QLineEdit, QTextEdit {
         color: #eef7f2; background: #182924; selection-background-color: #4e7867;
         border: 1px solid #48685a; border-radius: 6px; padding: 7px 9px;
@@ -70,10 +84,6 @@ const QString window_style = QStringLiteral(R"css(
     QScrollBar::handle:vertical { background: #536961; border-radius: 3px; min-height: 25px; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-    QMenu { background: #1e2b26; border: 1px solid #43564d; padding: 4px; }
-    QMenu::item { padding: 6px 24px 6px 10px; }
-    QMenu::item:selected { background: #334b40; }
-    QMenu::separator { height: 1px; background: #3b5147; margin: 3px 8px; }
 )css");
 
 QString q(std::string_view text) { return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())); }
@@ -96,6 +106,82 @@ QToolButton* button(const QString& label, const QString& tooltip, QWidget* paren
     return result;
 }
 
+constexpr int toolbar_icon_size = 18;
+
+QIcon toolbar_icon(const QColor& color, const std::function<void(QPainter&)>& draw) {
+    QIcon icon;
+    for (int scale : {1, 2, 3}) {
+        QPixmap pixmap(toolbar_icon_size * scale, toolbar_icon_size * scale);
+        pixmap.setDevicePixelRatio(scale);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        draw(painter);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
+QIcon pin_icon() {
+    return toolbar_icon(QColor("#dfede6"), [](QPainter& painter) {
+        painter.translate(9, 9);
+        painter.rotate(35);
+        QPainterPath head;
+        head.moveTo(-3.5, -5.5);
+        head.lineTo(3.5, -5.5);
+        head.lineTo(2.5, -4);
+        head.lineTo(2.5, -1);
+        head.lineTo(4.5, 1);
+        head.lineTo(4.5, 2);
+        head.lineTo(-4.5, 2);
+        head.lineTo(-4.5, 1);
+        head.lineTo(-2.5, -1);
+        head.lineTo(-2.5, -4);
+        head.closeSubpath();
+        painter.drawPath(head);
+        painter.drawLine(QPointF(0, 2), QPointF(0, 7));
+    });
+}
+
+enum class SyncIndicator { idle, queued, syncing, synced, failed };
+
+const QIcon& sync_icon(SyncIndicator state) {
+    auto make_icon = [](SyncIndicator indicator, const QColor& color) {
+        return toolbar_icon(color, [indicator](QPainter& painter) {
+            painter.drawArc(QRectF(3, 3, 12, 12), 30 * 16, 293 * 16);
+            painter.drawPolyline(QPolygonF{QPointF(10.8, 6), QPointF(14.8, 6), QPointF(14.8, 2)});
+            switch (indicator) {
+                case SyncIndicator::idle: break;
+                case SyncIndicator::queued: painter.drawPoint(QPointF(9, 9)); break;
+                case SyncIndicator::syncing:
+                    painter.drawLine(QPointF(7, 9), QPointF(11, 9));
+                    break;
+                case SyncIndicator::synced:
+                    painter.drawPolyline(QPolygonF{QPointF(6.5, 9.1), QPointF(8.2, 10.8), QPointF(11.1, 7.9)});
+                    break;
+                case SyncIndicator::failed:
+                    painter.drawLine(QPointF(9, 6.8), QPointF(9, 9.4));
+                    painter.drawPoint(QPointF(9, 11.4));
+                    break;
+            }
+        });
+    };
+    static const QIcon idle = make_icon(SyncIndicator::idle, QColor("#abbbb4"));
+    static const QIcon queued = make_icon(SyncIndicator::queued, QColor("#e9c487"));
+    static const QIcon syncing = make_icon(SyncIndicator::syncing, QColor("#a8dbe8"));
+    static const QIcon synced = make_icon(SyncIndicator::synced, QColor("#adf3d2"));
+    static const QIcon failed = make_icon(SyncIndicator::failed, QColor("#f1a49a"));
+    switch (state) {
+        case SyncIndicator::queued: return queued;
+        case SyncIndicator::syncing: return syncing;
+        case SyncIndicator::synced: return synced;
+        case SyncIndicator::failed: return failed;
+        default: return idle;
+    }
+}
+
 QFrame* rule(QWidget* parent) {
     auto* line = new QFrame(parent);
     line->setFixedHeight(1);
@@ -112,12 +198,15 @@ public:
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& item, const QModelIndex& index) const override {
+        const auto completion = index.data(completion_role);
+        if (!completion.isValid()) return;
+
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const auto rect = item.rect.adjusted(1, 2, -2, -2);
         const bool cursor = item.state.testFlag(QStyle::State_Selected);
         const bool selected = index.data(range_role).toBool();
-        const bool done = index.data(completion_role).toBool();
+        const bool done = completion.toBool();
         if (cursor || selected || item.state.testFlag(QStyle::State_MouseOver)) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(cursor ? QColor(50, 85, 72, 190) : QColor(45, 69, 62, 130));
@@ -174,8 +263,6 @@ QString key_name(const QKeyEvent& event) {
         case Qt::Key_Return:
         case Qt::Key_Enter: return "Enter";
         case Qt::Key_Space: return "Space";
-        case Qt::Key_Up: return "Up";
-        case Qt::Key_Down: return "Down";
         case Qt::Key_Home: return "Home";
         case Qt::Key_End: return "End";
         case Qt::Key_PageUp: return "PageUp";
@@ -183,6 +270,239 @@ QString key_name(const QKeyEvent& event) {
         case Qt::Key_Delete: return "Delete";
         default: return event.text();
     }
+}
+
+class ShortcutTable : public QTreeWidget {
+public:
+    ShortcutTable(QLineEdit& search, QLabel& status, QWidget* parent)
+        : QTreeWidget(parent), search_(search), status_(status) {
+        search_.hide();
+        search_.installEventFilter(this);
+        connect(&search_, &QLineEdit::textEdited, this, [this](const QString& text) {
+            auto query = text.trimmed();
+            if (query.isEmpty()) {
+                select(search_origin_);
+                status_.setText(search_origin_status_);
+            } else find_match(query, search_origin_, searching_backwards_);
+        });
+    }
+
+protected:
+    QModelIndex moveCursor(CursorAction action, Qt::KeyboardModifiers modifiers) override {
+        const auto current = currentIndex();
+        if (modifiers == Qt::NoModifier && current.isValid()) {
+            if (action == MoveUp && !indexAbove(current).isValid()) action = MoveEnd;
+            else if (action == MoveDown && !indexBelow(current).isValid()) action = MoveHome;
+        }
+        return QTreeWidget::moveCursor(action, modifiers);
+    }
+
+    void keyboardSearch(const QString&) override {} // Searches start with / or ?.
+
+    void keyPressEvent(QKeyEvent* event) override {
+        auto name = key_name(*event);
+        auto action = keys_.feed(u(name));
+        switch (action) {
+            case Action::up: move_to(moveCursor(MoveUp, Qt::NoModifier)); return;
+            case Action::down: move_to(moveCursor(MoveDown, Qt::NoModifier)); return;
+            case Action::first: move_to(moveCursor(MoveHome, Qt::NoModifier)); return;
+            case Action::last: move_to(moveCursor(MoveEnd, Qt::NoModifier)); return;
+            case Action::page_up:
+            case Action::page_down:
+                if (name.startsWith("Ctrl+")) { half_page(action == Action::page_up); return; }
+                break;
+            case Action::search: open_search(false); return;
+            case Action::next:
+            case Action::previous:
+                if (!last_query_.isEmpty()) {
+                    find_match(last_query_, currentItem(), last_backwards_, action == Action::previous);
+                }
+                return;
+            default: break;
+        }
+        if (name == "?") { open_search(true); return; }
+        QTreeWidget::keyPressEvent(event);
+    }
+
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (object == &search_ && event->type() == QEvent::KeyPress) {
+            auto key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                auto query = search_.text().trimmed();
+                if (!query.isEmpty()) last_query_ = query;
+                last_backwards_ = searching_backwards_;
+                if (!last_query_.isEmpty()) find_match(last_query_, search_origin_, last_backwards_);
+                close_search();
+                return true;
+            }
+            if (key == Qt::Key_Escape) {
+                select(search_origin_);
+                status_.setText(search_origin_status_);
+                close_search();
+                return true;
+            }
+        }
+        return QTreeWidget::eventFilter(object, event);
+    }
+
+private:
+    void move_to(const QModelIndex& index) {
+        if (!index.isValid()) return;
+        setCurrentIndex(index);
+        scrollTo(index);
+    }
+
+    void half_page(bool up) {
+        auto index = currentIndex();
+        const int lines = std::max(1, viewport()->height() / (2 * std::max(1, rowHeight(index))));
+        for (int line = 0; line < lines; ++line) {
+            auto next = up ? indexAbove(index) : indexBelow(index);
+            if (!next.isValid()) break;
+            index = next;
+        }
+        move_to(index);
+    }
+
+    void open_search(bool backwards) {
+        search_origin_ = currentItem();
+        search_origin_status_ = status_.text();
+        searching_backwards_ = backwards;
+        search_.clear();
+        search_.setPlaceholderText(backwards ? "? Search keys and actions" : "/ Search keys and actions");
+        search_.show();
+        search_.setFocus();
+    }
+
+    void close_search() {
+        search_.hide();
+        setFocus();
+    }
+
+    void select(QTreeWidgetItem* item) {
+        if (!item) return;
+        for (auto* parent = item->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
+        move_to(indexFromItem(item));
+    }
+
+    void find_match(const QString& query, QTreeWidgetItem* origin, bool backwards, bool reverse = false) {
+        QList<QTreeWidgetItem*> rows;
+        for (QTreeWidgetItemIterator row(this); *row; ++row) rows.append(*row);
+        const auto count = rows.size();
+        auto position = rows.indexOf(origin);
+        const bool scan_backwards = backwards != reverse;
+        if (position < 0 && scan_backwards) position = 0;
+        const auto step = scan_backwards ? count - 1 : 1;
+        const auto sensitivity = std::any_of(query.begin(), query.end(), [](QChar ch) { return ch.isUpper(); })
+            ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        const QString label = (backwards ? "?" : "/") + query;
+        for (qsizetype checked = 0; checked < count; ++checked) {
+            position = (position + step) % count;
+            auto* row = rows[position];
+            if (row->text(0).contains(query, sensitivity) || row->text(1).contains(query, sensitivity)) {
+                select(row);
+                status_.setText(label);
+                return;
+            }
+        }
+        select(origin);
+        status_.setText(label + "  ·  No match");
+    }
+
+    Keymap keys_;
+    QLineEdit& search_;
+    QLabel& status_;
+    QTreeWidgetItem* search_origin_ = nullptr;
+    QString search_origin_status_;
+    QString last_query_;
+    bool searching_backwards_ = false;
+    bool last_backwards_ = false;
+};
+
+QScreen* preferred_screen() {
+    if (auto* screen = QGuiApplication::screenAt(QCursor::pos())) return screen;
+    return QGuiApplication::primaryScreen();
+}
+
+QRect fit_on_screen(const QRect& window, const QRect& area) {
+    auto size = window.size().boundedTo(area.size());
+    int left = std::clamp(window.left(), area.left(), area.right() - size.width() + 1);
+    int top = std::clamp(window.top(), area.top(), area.bottom() - size.height() + 1);
+    return {QPoint(left, top), size};
+}
+
+void ensure_on_screen(QWidget* window, bool center = false) {
+    auto bounds = window->geometry();
+    if (auto* screen = QGuiApplication::screenAt(bounds.center()); screen && !center) {
+        window->setGeometry(fit_on_screen(bounds, screen->availableGeometry()));
+    } else if (auto* target = preferred_screen()) {
+        auto area = target->availableGeometry();
+        bounds.moveCenter(area.center());
+        window->setGeometry(fit_on_screen(bounds, area));
+    }
+}
+
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+xcb_connection_t* x11_connection() {
+    if (QGuiApplication::platformName() != QStringLiteral("xcb")) return nullptr;
+    auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    return x11 ? x11->connection() : nullptr;
+}
+
+void set_transparent_x11_background(QWindow* surface) {
+    if (auto* connection = x11_connection(); connection && surface->handle()) {
+        // Fractional scaling can leave a native pixel beyond Qt's paint area.
+        constexpr std::uint32_t transparent = 0;
+        xcb_change_window_attributes(connection, static_cast<xcb_window_t>(surface->winId()),
+            XCB_CW_BACK_PIXEL, &transparent);
+    }
+}
+
+void clear_transparent_x11_padding(QWidget* window, xcb_connection_t* connection,
+    xcb_window_t id, const xcb_get_geometry_reply_t& geometry) {
+    if (!window->testAttribute(Qt::WA_TranslucentBackground)) return;
+    set_transparent_x11_background(window->windowHandle());
+    const auto painted_size = window->size() * window->devicePixelRatioF();
+    if (geometry.width > painted_size.width()) {
+        xcb_clear_area(connection, false, id, painted_size.width(), 0, 0, 0);
+    }
+    if (geometry.height > painted_size.height()) {
+        xcb_clear_area(connection, false, id, 0, painted_size.height(), 0, 0);
+    }
+}
+#endif
+
+void request_window_focus(QWidget* window) {
+    window->activateWindow();
+    if (!window->windowHandle()) return;
+    window->windowHandle()->requestActivate();
+
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+    auto* connection = x11_connection();
+    if (!connection) return;
+    auto id = static_cast<xcb_window_t>(window->windowHandle()->winId());
+    constexpr char name[] = "_NET_ACTIVE_WINDOW";
+    auto atom = xcb_intern_atom(connection, true, sizeof(name) - 1, name);
+    auto geometry = xcb_get_geometry(connection, id);
+    std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> atom_reply(
+        xcb_intern_atom_reply(connection, atom, nullptr), &std::free);
+    std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry_reply(
+        xcb_get_geometry_reply(connection, geometry, nullptr), &std::free);
+    if (!geometry_reply) return;
+    clear_transparent_x11_padding(window, connection, id, *geometry_reply);
+    if (!atom_reply || !atom_reply->atom) return;
+
+    // A launcher command is an explicit request to focus this window.
+    xcb_client_message_event_t event{};
+    event.response_type = XCB_CLIENT_MESSAGE;
+    event.format = 32;
+    event.window = id;
+    event.type = atom_reply->atom;
+    event.data.data32[0] = 2; // EWMH pager or launcher source.
+    xcb_send_event(connection, false, geometry_reply->root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+        reinterpret_cast<const char*>(&event));
+    xcb_flush(connection);
+#endif
 }
 
 }
@@ -204,15 +524,21 @@ Window::Window(std::filesystem::path directory)
     auto* brand = new QLabel("UniTodo", header_);
     brand->setObjectName("brand");
     brand->setAttribute(Qt::WA_TransparentForMouseEvents);
-    auto* sync_now = button("↻", "Sync now (:w)", header_);
-    sync_now->setObjectName("chrome");
-    pin_button_ = button("◫", "Toggle floating window (:pin)", header_);
+    sync_button_ = button({}, "Sync now (R)", header_);
+    sync_button_->setObjectName("chrome");
+    sync_button_->setIconSize({toolbar_icon_size, toolbar_icon_size});
+    sync_button_->setAccessibleName("Sync now (R)");
+    pin_button_ = button({}, "Toggle always on top (Ctrl+Shift+P)", header_);
     pin_button_->setObjectName("chrome");
+    pin_button_->setIcon(pin_icon());
+    pin_button_->setIconSize({toolbar_icon_size, toolbar_icon_size});
+    pin_button_->setCheckable(true);
+    pin_button_->setAccessibleName("Always on top");
     auto* hide_button = button("×", "Hide window (:q)", header_);
     hide_button->setObjectName("chrome");
     header->addWidget(brand);
     header->addStretch();
-    header->addWidget(sync_now);
+    header->addWidget(sync_button_);
     header->addWidget(pin_button_);
     header->addWidget(hide_button);
     layout->addWidget(header_);
@@ -223,14 +549,9 @@ Window::Window(std::filesystem::path directory)
     all_ = button("All", "All tasks", this);
     completed_ = button("Done", "Completed tasks", this);
     for (auto* control : {pending_, all_, completed_}) control->setCheckable(true);
-    auto set_filter = [this](Filter filter) {
-        view_.query.filter = filter;
-        view_.cancel_visual();
-        guarded([&] { refresh(); });
-    };
-    connect(pending_, &QToolButton::clicked, this, [=] { set_filter(Filter::pending); });
-    connect(all_, &QToolButton::clicked, this, [=] { set_filter(Filter::all); });
-    connect(completed_, &QToolButton::clicked, this, [=] { set_filter(Filter::completed); });
+    connect(pending_, &QToolButton::clicked, this, [this] { select_filter(Filter::pending); });
+    connect(all_, &QToolButton::clicked, this, [this] { select_filter(Filter::all); });
+    connect(completed_, &QToolButton::clicked, this, [this] { select_filter(Filter::completed); });
     auto* add = button("+ Add", "New task (a / o / O)", this);
     add->setObjectName("add");
     filters->addWidget(pending_);
@@ -280,37 +601,14 @@ Window::Window(std::filesystem::path directory)
     mono.setPointSize(9);
     mode_->setFont(mono);
     status_ = new QLabel(this);
-    status_->setObjectName("sync");
+    status_->setObjectName("status");
     status_->setTextFormat(Qt::PlainText);
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    auto* copy = button("Copy", "Copy all tasks as Markdown", this);
-    auto* menu_button = button("⋯", "Task and application actions", this);
-    auto* menu = new QMenu(menu_button);
-    menu->addAction("Edit details…", this, [this] { guarded([this] { details(); }); });
-    menu->addAction("Undo", this, [this] { action(Action::undo); });
-    menu->addAction("Import Markdown…", this, [this] { guarded([this] { import_file(); }); });
-    menu->addAction("Back up SQLite…", this, [this] { guarded([this] { backup(); }); });
-    menu->addSeparator();
-    menu->addAction("Sync settings…", this, [this] { guarded([this] { settings(); }); });
-    menu->addAction("Vim key bindings", this, [this] {
-        QMessageBox::information(this, "Vim key bindings",
-            "j / k  Select  ·  gg / G  First / last\n"
-            "Ctrl+d / Ctrl+u  Half page  ·  v  Select a range\n"
-            "o / O  Add below / above  ·  i  Edit title  ·  a  Add at end\n"
-            "x  Toggle  ·  dd  Delete  ·  u  Undo  ·  J / K  Move\n"
-            "yy  Copy Markdown  ·  p  Import from clipboard\n"
-            "/  Search  ·  n / N  Next / previous result  ·  Esc  Clear\n"
-            ":w  Sync  ·  :pin  Floating mode  ·  :q  Hide\n"
-            ":filter all  ·  :sort created  ·  :tag work  ·  :yank all");
-    });
-    menu->addAction("Quit UniTodo", qApp, &QApplication::quit);
-    menu_button->setMenu(menu);
-    menu_button->setPopupMode(QToolButton::InstantPopup);
+    auto* help = button("?", "Keyboard shortcuts and commands (?)", this);
     footer->addWidget(mode_);
     footer->addWidget(status_, 1);
-    footer->addWidget(copy);
-    footer->addWidget(menu_button);
+    footer->addWidget(help);
     footer->addWidget(new QSizeGrip(this), 0, Qt::AlignBottom);
     layout->addLayout(footer);
 
@@ -324,10 +622,24 @@ Window::Window(std::filesystem::path directory)
     connect(add, &QToolButton::clicked, this, [this] { action(Action::add); });
     connect(enter, &QToolButton::clicked, this, [this] { accept_prompt(); });
     connect(input_, &QLineEdit::returnPressed, this, [this] { accept_prompt(); });
-    connect(copy, &QToolButton::clicked, this, [this] { guarded([this] { command({"yank", "all"}); }); });
-    connect(sync_now, &QToolButton::clicked, this, [this] { start_sync(true); });
+    connect(help, &QToolButton::clicked, this, &Window::keyboard_help);
+    connect(sync_button_, &QToolButton::clicked, this, [this] { start_sync(true); });
     connect(pin_button_, &QToolButton::clicked, this, [this] { set_pinned(!pinned_); });
     connect(hide_button, &QToolButton::clicked, this, [this] { hide(); });
+
+    auto* pin_shortcut = new QShortcut(QKeySequence("Ctrl+Shift+P"), this);
+    pin_shortcut->setAutoRepeat(false);
+    connect(pin_shortcut, &QShortcut::activated, this, [this] { set_pinned(!pinned_); });
+    constexpr int step = 24;
+    const std::pair<Qt::Key, QPoint> moves[] = {
+        {Qt::Key_Left, {-step, 0}}, {Qt::Key_Right, {step, 0}},
+        {Qt::Key_Up, {0, -step}}, {Qt::Key_Down, {0, step}},
+    };
+    for (const auto& [key, offset] : moves) {
+        auto* shortcut = new QShortcut(QKeySequence(QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, key)), list_);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, offset] { move_window(offset); });
+    }
 
     sync_soon_ = new QTimer(this);
     sync_soon_->setSingleShot(true);
@@ -344,21 +656,29 @@ Window::Window(std::filesystem::path directory)
             }
         });
     });
-    poll_->start();
-    auto* periodic = new QTimer(this);
-    periodic->setInterval(10000);
-    connect(periodic, &QTimer::timeout, this, [this] {
-        if (isVisible()) start_sync();
+    periodic_sync_ = new QTimer(this);
+    periodic_sync_->setInterval(10000);
+    connect(periodic_sync_, &QTimer::timeout, this, [this] { start_sync(); });
+
+    save_geometry_ = new QTimer(this);
+    save_geometry_->setSingleShot(true);
+    save_geometry_->setInterval(300);
+    connect(save_geometry_, &QTimer::timeout, this, [this] {
+        preferences_.setValue("geometry", saveGeometry());
     });
-    periodic->start();
 
     opacity_ = std::clamp(preferences_.value("opacity", 0.89).toDouble(), 0.35, 1.0);
     set_pinned(preferences_.value("pinned", true).toBool());
+    resize(pinned_ ? QSize(438, 362) : QSize(710, 525));
+    auto old_geometry = preferences_.value(pinned_ ? "overlayGeometry" : "windowGeometry");
+    auto saved = preferences_.value("geometry", old_geometry).toByteArray();
+    ensure_on_screen(this, saved.isEmpty() || !restoreGeometry(saved));
     data_version_ = store_.data_version();
     refresh();
 }
 
 Window::~Window() {
+    if (isVisible()) preferences_.setValue("geometry", saveGeometry());
     if (sync_worker_) {
         sync_worker_->wait();
         delete sync_worker_;
@@ -368,50 +688,159 @@ Window::~Window() {
 
 void Window::dispatch(const QString& command) {
     guarded([&] {
-        if (command == "quick") quick_add();
-        else if (command == "toggle") {
-            if (isVisible() && pinned_) hide();
-            else {
-                set_pinned(true);
-                refresh();
-                present(this);
-            }
-        } else if (command != "background") {
-            if (command == "full") set_pinned(false);
-            refresh();
-            present(this);
+        if (command == "background") return;
+        if (command == "quick") { quick_add(); return; }
+        if (command == "toggle" && isVisible() && !isMinimized() && isActiveWindow()) {
+            hide();
+            return;
         }
+        if (command == "pin") set_pinned(!pinned_);
+        if (command == "full") show_full();
+        refresh();
+        present(this);
     });
 }
 
 void Window::set_pinned(bool pinned) {
     if (windowFlags().testFlag(Qt::FramelessWindowHint) && pinned_ == pinned) return;
     const bool visible = isVisible();
-    if (windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        preferences_.setValue(pinned_ ? "overlayGeometry" : "windowGeometry", saveGeometry());
-    }
+    const auto bounds = geometry();
     pinned_ = pinned;
     preferences_.setValue("pinned", pinned_);
-    auto flags = Qt::WindowFlags(pinned_ ? Qt::Tool : Qt::Window) | Qt::FramelessWindowHint;
+    auto flags = Qt::Window | Qt::FramelessWindowHint;
     if (pinned_) flags |= Qt::WindowStaysOnTopHint;
     setWindowFlags(flags);
-    pin_button_->setText(pinned_ ? "□" : "◫");
-    pin_button_->setToolTip(pinned_ ? "Full window (:pin)" : "Floating window (:pin)");
-    auto saved = preferences_.value(pinned_ ? "overlayGeometry" : "windowGeometry").toByteArray();
-    if (saved.isEmpty() || !restoreGeometry(saved)) resize(pinned_ ? QSize(438, 362) : QSize(710, 525));
+    setGeometry(bounds);
+    pin_button_->setChecked(pinned_);
     if (visible) present(this);
     update();
 }
 
+void Window::show_full() {
+    set_pinned(false);
+    resize(size().expandedTo(QSize(710, 525)));
+    ensure_on_screen(this);
+}
+
+void Window::move_window(const QPoint& offset) {
+    if (isMaximized() || isFullScreen()) return;
+    if (auto* display = screen()) {
+        setGeometry(fit_on_screen(geometry().translated(offset), display->availableGeometry()));
+    }
+}
+
 void Window::present(QWidget* window) {
+    ensure_on_screen(window);
     window->showNormal();
     window->raise();
-    window->activateWindow();
-    if (window->windowHandle()) window->windowHandle()->requestActivate();
+    request_window_focus(window);
     if (window == this) {
         if (input_mode_ == Input::none) list_->setFocus();
         else input_->setFocus();
         sync_soon_->start(150);
+    }
+}
+
+void Window::keyboard_help() {
+    QDialog dialog(this);
+    dialog.setWindowTitle("UniTodo Keyboard Shortcuts");
+    dialog.resize(570, 570);
+    QVBoxLayout layout(&dialog);
+    QLineEdit search(&dialog);
+    search.setAccessibleName("Search keyboard shortcuts");
+    QLabel status("j/k Move   gg/G First/last   / Search   n/N Matches", &dialog);
+    status.setTextFormat(Qt::PlainText);
+    status.setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    ShortcutTable table(search, status, &dialog);
+    table.setHeaderLabels({"Keys", "Action"});
+    table.setColumnWidth(0, 230);
+    table.setUniformRowHeights(true);
+    table.setAlternatingRowColors(true);
+    table.setStyleSheet("QTreeWidget { background: #17211e; alternate-background-color: #1e2b26; }"
+                        "QHeaderView::section { background: #263e35; padding: 6px; border: 0; }");
+    layout.addWidget(&table);
+    layout.addWidget(&search);
+    layout.addWidget(&status);
+
+    auto section = [&](const QString& name, std::initializer_list<std::pair<QString, QString>> rows,
+                       bool runnable = false) {
+        auto* heading = new QTreeWidgetItem(&table, {name});
+        heading->setFirstColumnSpanned(true);
+        auto font = heading->font(0);
+        font.setBold(true);
+        heading->setFont(0, font);
+        for (const auto& [keys, action] : rows) {
+            auto* entry = new QTreeWidgetItem(heading, {keys, action});
+            entry->setForeground(0, QColor("#adf3d2"));
+            if (runnable) entry->setData(0, Qt::UserRole, keys);
+        }
+        heading->setExpanded(true);
+    };
+    section("Normal", {
+        {"↑ / ↓   k / j", "Select the previous or next task"},
+        {"L / H", "Switch forward or back through the filters"},
+        {"a   o / O", "Add at the end, below or above"},
+        {"e", "Edit title"},
+        {"Enter", "Complete or reopen"},
+        {"d   u", "Delete or undo"},
+        {"gg / G   Ctrl+u / Ctrl+d", "Jump to first or last, or scroll half a page"},
+        {"J / K", "Move the selected task down or up"},
+        {"V (Shift+v)", "Enter Visual Line mode"},
+        {"yy / Space y", "Copy the current task as Markdown"},
+        {"vag / Space vag", "Copy all tasks as Markdown"},
+        {"p / Space p", "Paste tasks from the clipboard"},
+        {"/   n / N", "Search, or go to next or previous match"},
+        {"R (Shift+r)", "Sync now"},
+        {"?   :", "Show keyboard shortcuts or enter a command"},
+    });
+    section("Commands (Enter to run)", {
+        {":details", "Edit notes and tags for the selected task"},
+        {":settings", "Open sync settings"},
+        {":import", "Import a Markdown file"},
+        {":backup", "Back up the SQLite database"},
+        {":yank all", "Copy all tasks as Markdown"},
+        {":w", "Sync now"},
+        {":q", "Hide the window"},
+        {":quit", "Quit UniTodo"},
+    }, true);
+    QString chosen_command;
+    connect(&table, &QTreeWidget::itemActivated, &dialog, [&](QTreeWidgetItem* item) {
+        chosen_command = item->data(0, Qt::UserRole).toString();
+        if (!chosen_command.isEmpty()) dialog.accept();
+    });
+    section("Visual Line", {
+        {"↑ / ↓   k / j", "Extend or shrink the task selection"},
+        {"y / Space y", "Copy selected tasks as Markdown"},
+        {"d", "Delete selected tasks"},
+        {"Enter", "Complete or reopen selected tasks"},
+        {"Esc / V", "Return to Normal mode"},
+    });
+    section("Insert", {
+        {"Enter", "Save the current title"},
+        {"Esc", "Cancel and return to Normal"},
+    });
+    section("Window", {
+#ifdef _WIN32
+        {"Win+Alt+U", "Show and focus UniTodo"},
+        {"Win+Alt+N", "Quick add"},
+#else
+        {"Super+J", "Show and focus UniTodo"},
+        {"Super+Shift+O", "Toggle always on top"},
+        {"Super+Shift+A", "Quick add"},
+#endif
+        {"Ctrl+Shift+P", "Toggle always on top inside UniTodo"},
+        {"Ctrl+Shift+arrow", "Move the window from the task list"},
+    });
+    QDialogButtonBox buttons(QDialogButtonBox::Close, &dialog);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout.addWidget(&buttons);
+    table.setCurrentItem(table.topLevelItem(0));
+    table.setFocus();
+    auto result = dialog.exec();
+    if (input_mode_ == Input::none) list_->setFocus();
+    else input_->setFocus();
+    if (result == QDialog::Accepted && !chosen_command.isEmpty()) {
+        guarded([&] { command(parse_command(u(chosen_command))); });
     }
 }
 
@@ -434,9 +863,35 @@ void Window::changeEvent(QEvent* event) {
 }
 
 void Window::closeEvent(QCloseEvent* event) {
-    preferences_.setValue(pinned_ ? "overlayGeometry" : "windowGeometry", saveGeometry());
     hide();
     event->ignore();
+}
+
+void Window::showEvent(QShowEvent* event) {
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+    if (auto* surface = windowHandle()) set_transparent_x11_background(surface);
+#endif
+    QWidget::showEvent(event);
+    poll_->start();
+    periodic_sync_->start();
+}
+
+void Window::hideEvent(QHideEvent* event) {
+    QWidget::hideEvent(event);
+    poll_->stop();
+    periodic_sync_->stop();
+    save_geometry_->stop();
+    preferences_.setValue("geometry", saveGeometry());
+}
+
+void Window::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    if (isVisible()) save_geometry_->start();
+}
+
+void Window::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if (isVisible()) save_geometry_->start();
 }
 
 bool Window::eventFilter(QObject* object, QEvent* event) {
@@ -448,7 +903,8 @@ bool Window::eventFilter(QObject* object, QEvent* event) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         auto at = mouse->position().toPoint();
         auto* item = list_->itemAt(at);
-        if (item && mouse->button() == Qt::LeftButton && at.x() <= list_->visualItemRect(item).left() + 33) {
+        if (item && item->data(completion_role).isValid() && mouse->button() == Qt::LeftButton &&
+            at.x() <= list_->visualItemRect(item).left() + 33) {
             view_.select(list_->row(item));
             action(Action::toggle);
             return true;
@@ -458,9 +914,23 @@ bool Window::eventFilter(QObject* object, QEvent* event) {
     auto* key = static_cast<QKeyEvent*>(event);
     if (object == input_) {
         if (key->key() == Qt::Key_Escape) { cancel_prompt(); return true; }
+        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) return true;
         return false;
     }
     if (object == list_) {
+        const auto modifiers = key->modifiers() & ~Qt::KeypadModifier;
+        if (modifiers == Qt::NoModifier) {
+            switch (key->key()) {
+                case Qt::Key_Up: action(Action::up); return true;
+                case Qt::Key_Down: action(Action::down); return true;
+                default: break;
+            }
+        }
+        if ((key->key() == Qt::Key_Question || key->text() == "?") &&
+            !modifiers.testAnyFlags(Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
+            keyboard_help();
+            return true;
+        }
         auto name = key_name(*key);
         if (!name.isEmpty()) {
             action(keys_.feed(u(name)));
@@ -468,6 +938,15 @@ bool Window::eventFilter(QObject* object, QEvent* event) {
         }
     }
     return QWidget::eventFilter(object, event);
+}
+
+void Window::select_filter(Filter filter) {
+    guarded([&] {
+        view_.query.filter = filter;
+        view_.cancel_visual();
+        keys_.reset();
+        refresh();
+    });
 }
 
 void Window::refresh(std::string_view prefer) {
@@ -483,7 +962,10 @@ void Window::refresh(std::string_view prefer) {
         if (!task.note.empty()) item->setToolTip(q(task.note).toHtmlEscaped());
     }
     if (view_.tasks.empty()) {
-        auto* empty = new QLabel(view_.query.search.empty() ? "No tasks here" : "No matching tasks", list_);
+        QString label = "No tasks here";
+        if (!view_.query.search.empty() || !view_.query.tag.empty()) label = "No matching tasks";
+        else if (view_.query.filter == Filter::pending) label = "No pending tasks · L for All";
+        auto* empty = new QLabel(label, list_);
         empty->setObjectName("empty");
         empty->setContentsMargins(12, 9, 0, 9);
         auto* item = new QListWidgetItem(list_);
@@ -513,24 +995,36 @@ void Window::refresh_selection() {
 }
 
 void Window::update_status() {
-    QString mode = view_.visual() ? "VISUAL" : "NORMAL";
+    QString mode = view_.visual() ? "VISUAL LINE" : "NORMAL";
     if (input_mode_ == Input::search) mode = "SEARCH";
     else if (input_mode_ == Input::command) mode = "COMMAND";
     else if (input_mode_ != Input::none) mode = "INSERT";
-    if (auto prefix = keys_.prefix()) mode += QString("  %1").arg(QChar(prefix));
+    if (!keys_.prefix().empty()) mode += "  " + q(keys_.prefix());
     mode_->setText(mode);
-    if (!status_) return;
-    auto info = store_.status();
-    QString short_status;
-    if (syncing_) short_status = "Syncing…";
-    else if (!transient_.isEmpty()) short_status = transient_;
-    else if (!sync_error_.isEmpty()) short_status = "Sync failed";
-    else if (!std::filesystem::exists(directory_ / "sync.json") || load_config(directory_).url.empty()) {
-        short_status = "Local";
-    } else if (info.queued) short_status = QString("%1 queued").arg(info.queued);
-    else short_status = info.synced_at.empty() ? "Ready to sync" : "Synced";
-    status_->setText(short_status);
-    status_->setToolTip(sync_error_.isEmpty() ? short_status : sync_error_);
+    status_->setText(transient_);
+    status_->setToolTip(transient_);
+    auto state = SyncIndicator::idle;
+    QString description = "Local";
+    if (syncing_) {
+        state = SyncIndicator::syncing;
+        description = "Syncing…";
+    } else if (!sync_error_.isEmpty()) {
+        state = SyncIndicator::failed;
+        description = "Sync failed\n" + sync_error_;
+    } else if (std::filesystem::exists(directory_ / "sync.json") && !load_config(directory_).url.empty()) {
+        auto info = store_.status();
+        if (info.queued) {
+            state = SyncIndicator::queued;
+            description = QString("%1 queued").arg(info.queued);
+        } else if (!info.synced_at.empty()) {
+            state = SyncIndicator::synced;
+            description = "Synced";
+        } else description = "Ready to sync";
+    }
+    const auto& icon = sync_icon(state);
+    if (sync_button_->icon().cacheKey() != icon.cacheKey()) sync_button_->setIcon(icon);
+    sync_button_->setAccessibleDescription(description);
+    sync_button_->setToolTip(description.toHtmlEscaped().replace('\n', "<br>") + "<br>Sync now (R)");
 }
 
 void Window::message(const QString& text) {
@@ -620,16 +1114,20 @@ void Window::action(Action action) {
             refresh_selection();
             return;
         }
-        if (view_.visual() && keys_.prefix() == 'd') { keys_.reset(); action = Action::remove; }
-        if (view_.visual() && keys_.prefix() == 'y') { keys_.reset(); action = Action::yank; }
+        if (view_.visual() && keys_.prefix() == "y") { keys_.reset(); action = Action::yank; }
         switch (action) {
             case Action::none: update_status(); return;
+            case Action::previous_filter:
+            case Action::next_filter:
+                select_filter(cycle_filter(view_.query.filter, action == Action::previous_filter));
+                return;
             case Action::edit: prompt(Input::edit); return;
             case Action::add: prompt(Input::add); return;
             case Action::above: prompt(Input::above); return;
             case Action::below: prompt(Input::below); return;
             case Action::search: prompt(Input::search); return;
             case Action::command: prompt(Input::command); return;
+            case Action::sync: start_sync(true); return;
             case Action::visual: view_.toggle_visual(); refresh_selection(); return;
             case Action::escape:
                 if (view_.visual()) view_.cancel_visual();
@@ -654,7 +1152,9 @@ void Window::action(Action action) {
                 break;
             }
             case Action::yank:
-                copy_tasks(view_.selected_tasks());
+            case Action::yank_all:
+                if (action == Action::yank_all) command({"yank", "all"});
+                else copy_tasks(view_.selected_tasks());
                 view_.cancel_visual();
                 refresh_selection();
                 return;
@@ -677,8 +1177,12 @@ void Window::command(const Command& command) {
     if (command.name == "q") hide();
     else if (command.name == "w" || command.name == "sync") start_sync(true);
     else if (command.name == "pin") set_pinned(!pinned_);
-    else if (command.name == "full") set_pinned(false);
+    else if (command.name == "full") show_full();
+    else if (command.name == "details") details();
     else if (command.name == "settings") settings();
+    else if (command.name == "import") import_file();
+    else if (command.name == "backup") backup();
+    else if (command.name == "quit") QApplication::quit();
     else if (command.name == "opacity") {
         std::size_t used = 0;
         double value = std::stod(command.argument, &used);
@@ -706,11 +1210,10 @@ void Window::start_sync(bool manual) {
     guarded([&] {
         if (syncing_) { queued_sync_ = true; return; }
         if (load_config(directory_).url.empty()) {
-            if (manual) message("Set up sync in the ⋯ menu");
+            if (manual) message("Set up sync with :settings");
             return;
         }
         syncing_ = true;
-        transient_.clear();
         update_status();
         auto result = std::make_shared<QString>();
         sync_worker_ = QThread::create([directory = directory_, result] {
@@ -876,6 +1379,8 @@ void Window::quick_add() {
             hint->setText(q(error.what()));
         }
     });
+    dialog->adjustSize();
+    ensure_on_screen(dialog, true);
     present(dialog);
     title->setFocus();
 }

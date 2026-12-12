@@ -260,7 +260,8 @@ class MainActivity : Activity() {
     private fun mainMenu(anchor: View) {
         val actions = arrayOf<Pair<String, () -> Unit>>(
             "Copy all Markdown" to { copy(store.list()) },
-            "Import Markdown" to { openFile(IMPORT_MARKDOWN) },
+            "Import Markdown text" to { importMarkdownText() },
+            "Import Markdown file" to { openFile(IMPORT_MARKDOWN) },
             "Undo" to { localChange { if (!store.undo()) toast("Nothing to undo") } },
             "Back up SQLite" to {
                 @Suppress("DEPRECATION")
@@ -309,6 +310,51 @@ class MainActivity : Activity() {
             inputType = type
             setText(value)
             parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun importMarkdownText() {
+        val form = form()
+        val editor = field(form, "- [ ] Task\n- [x] Completed task", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        editor.minLines = 5
+        editor.maxLines = 9
+        editor.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+
+        val dialog = AlertDialog.Builder(this).setTitle("Import Markdown text").setView(form)
+            .setNeutralButton("Paste", null)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import", null).show()
+
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+            if (text.isNullOrEmpty()) {
+                editor.error = "The clipboard has no text"
+                return@setOnClickListener
+            }
+            val start = editor.selectionStart.coerceAtLeast(0)
+            val end = editor.selectionEnd.coerceAtLeast(0)
+            editor.text.replace(minOf(start, end), maxOf(start, end), text)
+        }
+
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val text = editor.text.toString()
+            if (text.toByteArray().size > BODY_LIMIT) {
+                editor.error = "Markdown is too large"
+                return@setOnClickListener
+            }
+            val drafts = importMarkdown(text)
+            if (drafts.isEmpty()) {
+                editor.error = "Enter Markdown task checkboxes such as - [ ] Task"
+                return@setOnClickListener
+            }
+            localChange {
+                store.add(drafts)
+                dialog.dismiss()
+                toast("Imported ${drafts.size} tasks")
+            }
         }
     }
 

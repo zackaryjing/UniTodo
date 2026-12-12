@@ -4,19 +4,38 @@ UniTodo 是个人 Todo 工具。Ubuntu 和 Windows 的 Qt Widgets 界面、CLI �
 
 ## Ubuntu 日常使用
 
-从应用菜单打开 **UniTodo**。GNOME 默认用 `Super+Shift+T` 显示或隐藏半透明浮窗，用 `Super+Shift+A` 快速添加。按 Enter 保存快速添加的任务，按 Esc 取消。拖动浮窗顶部可以移动窗口。顶部的窗口按钮和 `:pin` 在完整窗口与浮窗之间切换。当前 GNOME Wayland 环境通过 XWayland 实现窗口置顶与透明。
+安装后，UniTodo 随 GNOME 登录静默启动。也可以从应用菜单打开 **UniTodo**。
+
+| 窗口快捷键 | 操作 |
+|---|---|
+| `Super+J` | 呼出并聚焦窗口 |
+| `Super+Shift+O` | 全局切换置顶 |
+| `Super+Shift+A` | 快速添加 |
+| `Ctrl+Shift+P` | 在窗口内切换置顶，保留原位置与大小 |
+| `Ctrl+Shift+方向键` | 在任务列表中移动窗口 |
+| `?` | 打开键位表，`j` / `k` 或方向键循环浏览，`gg` / `G` 跳首尾，`/` 搜索，`Esc` 关闭 |
+
+GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。可用 `Alt+Tab` 切回打开的主窗，拖动窗口顶部，或用 GNOME 的 `Super+Shift+←/→` 在屏幕之间移动窗口。
+
+键位表里输入 `/gg`、`/V` 或 `/scroll` 可查找键位和操作说明。输入时会预览匹配，按 `Enter` 确认，`n` / `N` 切换匹配。选中命令后再按 `Enter` 可以执行。
 
 终端中直接运行 `todo` 显示待办，运行 `todo tui` 打开 Vim 终端界面。
 
 | 按键 | 操作 |
 |---|---|
-| `j` / `k`，`gg` / `G`，`Ctrl+d` / `Ctrl+u` | 上下移动、跳到首尾和翻半页 |
-| `a`，`o` / `O`，`i` | 在末尾、当前项下方或上方新建，编辑标题 |
-| `x`，`dd`，`u`，`J` / `K` | 切换完成、删除、撤销、移动排序 |
-| `v`，`yy`，`p` | 选中范围、复制 Markdown、从剪贴板导入 |
+| `↑` / `↓` 或 `k` / `j`，`gg` / `G`，`Ctrl+d` / `Ctrl+u` | 选择任务、跳到首尾和翻半页 |
+| `a`，`o` / `O`，`e` | 在末尾、当前项下方或上方新建，编辑标题 |
+| `Enter`，`d`，`u`，`J` / `K` | 切换完成、删除、撤销、移动排序 |
+| `L` / `H` | 在 Pending、All、Done 之间正向或反向切换 |
+| `V`（`Shift+v`），`yy` 或 `<Space>y`，`p` 或 `<Space>p` | 进入 Visual Line 整行选择、复制 Markdown、从剪贴板导入 |
 | `/`，`n` / `N`，`Esc` | 搜索、跳转匹配、退出当前模式或清除搜索 |
+| `R`（`Shift+r`） | 立即同步 |
 
-`:w` 和 `:sync` 主动同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。在桌面用 `:opacity 0.8` 调整浮窗透明度，完整的备注和标签可以通过菜单里的 **Edit details** 编辑。
+进入 Insert 后可直接输入标题，按 `Enter` 保存，按 `Esc` 取消并返回 Normal。
+
+`Space` 是 Leader。`vag` 或 `<Space>vag` 复制全部任务。在 Visual Line 中用 `y` 或 `<Space>y` 复制选中的任务，`d` 删除，`Enter` 切换完成状态，`Esc` 退出整行选择。
+
+点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:backup` 备份，`:quit` 退出进程。
 
 ```sh
 todo add '跑完模型实验' --tag research
@@ -34,7 +53,7 @@ todo status
 
 ## 构建与安装
 
-Ubuntu 依赖 CMake、C++20 编译器、SQLite 和 libcurl 开发文件、Qt 6 Widgets，以及用于 CLI 剪贴板的 `wl-clipboard` 或 `xclip`。构建 `todod` 的 TLS 支持还需要 OpenSSL 3 开发文件。
+Ubuntu 依赖 CMake、C++20 编译器、SQLite 和 libcurl 开发文件、Qt 6 Widgets、XCB 开发文件（`libxcb1-dev`），以及用于 CLI 剪贴板的 `wl-clipboard` 或 `xclip`。构建 `todod` 的 TLS 支持还需要 OpenSSL 3 开发文件。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -43,11 +62,11 @@ ctest --test-dir build --output-on-failure
 ./scripts/install-linux.sh build
 ```
 
-要更改 GNOME 快捷键，可用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --toggle '<Super><Shift>t' --quick '<Super><Shift>a'`。安装时可用 `UNITODO_SKIP_SHORTCUTS=1` 保留手动配置。
+要更改 GNOME 快捷键，可用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。安装时可用 `UNITODO_SKIP_SHORTCUTS=1` 保留手动配置。
 
-Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。执行 `scripts/build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，使用实际的安装路径。构建输出在 `build-windows/package/bin`。运行 `unitodo.exe` 后可用 `Win+Shift+T` 和 `Win+Shift+A` 唤出浮窗或快速添加。用 `unitodo.exe --background` 启动通知区域入口。全局快捷键的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `toggleKey` 与 `quickKey` 字符串值中修改。
+Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。执行 `scripts/build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，使用实际的安装路径。构建输出在 `build-windows/package/bin`。运行 `unitodo.exe` 后可用 `Win+Alt+U` 聚焦窗口，`Win+Alt+N` 快速添加。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。用 `unitodo.exe --background` 启动通知区域入口。全局快捷键的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `toggleKey` 与 `quickKey` 字符串值中修改。
 
-Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。在应用菜单中选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和新增；新增会打开完整应用，在任务列表上方显示输入框。在 OriginOS 上，请把 UniTodo 应用图标放在与小组件同一页桌面，或放入 Dock；否则从应用返回桌面时可能播放整页缩放的兜底动画。Android 在前台定期触发同步，后台通过 WorkManager 调度。小组件动效和快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
+Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。在应用菜单中选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和新增；新增会打开完整应用，在任务列表上方显示输入框。在 OriginOS 上，请把 UniTodo 应用图标放在与小组件同一页桌面，或放入 Dock；否则从应用返回桌面时可能播放整页缩放的兜底动画。在 Android 菜单中选择 **Import Markdown text** 可输入或主动粘贴 Markdown 任务，预览并编辑后再点 **Import**。**Import Markdown file** 独立保留。Android 在前台定期触发同步，后台通过 WorkManager 调度。小组件动效和快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
 
 ## 同步
 

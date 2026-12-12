@@ -22,8 +22,9 @@ def accelerator(value):
 def main():
     parser = argparse.ArgumentParser(description="Register UniTodo GNOME shortcuts")
     parser.add_argument("binary", help="Absolute path to the installed unitodo executable")
-    parser.add_argument("--toggle", default="<Super><Shift>t")
+    parser.add_argument("--focus", "--toggle", default="<Super>j")
     parser.add_argument("--quick", default="<Super><Shift>a")
+    parser.add_argument("--pin", default="<Super><Shift>o")
     options = parser.parse_args()
 
     source = Gio.SettingsSchemaSource.get_default()
@@ -32,8 +33,9 @@ def main():
     settings = Gio.Settings.new(KEYS)
     paths = list(settings.get_strv("custom-keybindings"))
     choices = {
-        ROOT + "unitodo-toggle/": ("UniTodo floating window", "--toggle", options.toggle),
+        ROOT + "unitodo-toggle/": ("Focus UniTodo", "--show", options.focus),
         ROOT + "unitodo-quick/": ("UniTodo quick add", "--quick", options.quick),
+        ROOT + "unitodo-pin/": ("Toggle UniTodo always on top", "--pin", options.pin),
     }
     used = set()
     for path in paths:
@@ -51,7 +53,7 @@ def main():
                 if value.get_type_string() == "as":
                     used.update(accelerator(entry) for entry in value.unpack() if "<" in entry)
 
-    for path, (name, argument, binding) in choices.items():
+    for _, _, binding in choices.values():
         normalized = accelerator(binding)
         if not normalized or normalized in used:
             parser.error(f"{binding!r} is invalid or already assigned. Choose another shortcut.")

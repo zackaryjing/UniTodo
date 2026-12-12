@@ -2,21 +2,26 @@
 
 #include "store.hpp"
 
+#include <string_view>
+
 namespace todo {
+
+Filter cycle_filter(Filter current, bool backwards);
 
 enum class Action {
     none, up, down, first, last, page_up, page_down, edit, below, above, remove, toggle,
-    undo, move_down, move_up, yank, paste, visual, search, next, previous, command, escape, add
+    undo, move_down, move_up, yank, yank_all, paste, visual, search, next, previous, command, escape, add,
+    previous_filter, next_filter, sync
 };
 
 class Keymap {
 public:
     Action feed(std::string_view key);
-    void reset() { prefix_ = 0; }
-    char prefix() const { return prefix_; }
+    void reset() { prefix_ = {}; }
+    std::string_view prefix() const { return prefix_; }
 
 private:
-    char prefix_ = 0;
+    std::string_view prefix_;
 };
 
 class TaskView {

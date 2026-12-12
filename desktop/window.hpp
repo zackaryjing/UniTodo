@@ -12,6 +12,10 @@
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QHideEvent;
+class QMoveEvent;
+class QResizeEvent;
+class QShowEvent;
 class QThread;
 class QTimer;
 class QToolButton;
@@ -30,16 +34,24 @@ protected:
     void paintEvent(QPaintEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     enum class Input { none, add, below, above, edit, search, command };
 
     void refresh(std::string_view prefer = {});
     void refresh_selection();
+    void select_filter(Filter filter);
     void update_status();
     void message(const QString& text);
     void set_pinned(bool pinned);
+    void show_full();
+    void move_window(const QPoint& offset);
     void present(QWidget* window);
+    void keyboard_help();
     void quick_add();
     void prompt(Input input);
     void cancel_prompt();
@@ -72,8 +84,11 @@ private:
     QToolButton* all_ = nullptr;
     QToolButton* completed_ = nullptr;
     QToolButton* pin_button_ = nullptr;
+    QToolButton* sync_button_ = nullptr;
     QTimer* poll_ = nullptr;
+    QTimer* periodic_sync_ = nullptr;
     QTimer* sync_soon_ = nullptr;
+    QTimer* save_geometry_ = nullptr;
     QThread* sync_worker_ = nullptr;
     QDialog* quick_ = nullptr;
     std::int64_t data_version_ = 0;

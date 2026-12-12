@@ -149,11 +149,11 @@ void run_tui(const std::filesystem::path& directory) {
             lines.push_back(std::move(line));
         }
         if (lines.empty()) lines.push_back(text(view.query.search.empty() ? "   No tasks here" : "   No matching tasks") | dim);
-        std::string mode = view.visual() ? "VISUAL" : "NORMAL";
+        std::string mode = view.visual() ? "VISUAL LINE" : "NORMAL";
         if (input_mode == InputMode::search) mode = "SEARCH";
         else if (input_mode == InputMode::command) mode = "COMMAND";
         else if (input_mode != InputMode::none) mode = "INSERT";
-        if (keys.prefix()) mode += std::string("  ") + keys.prefix();
+        if (!keys.prefix().empty()) mode += "  " + std::string(keys.prefix());
         auto filter = view.query.filter == Filter::pending ? "Pending" :
                       view.query.filter == Filter::completed ? "Done" : "All";
         Elements body{
@@ -168,7 +168,7 @@ void run_tui(const std::filesystem::path& directory) {
         }
         body.push_back(separator());
         body.push_back(hbox({text(" " + mode + " ") | bold | color(accent), filler(),
-                            text(status.empty() ? "j/k  o  x  yy  /  :q " : status + " ") | color(quiet)}));
+                            text(status.empty() ? "j/k  a/e  Enter  d  H/L  V  yy  /  R " : status + " ") | color(quiet)}));
         return vbox(std::move(body));
     });
 
@@ -187,10 +187,17 @@ void run_tui(const std::filesystem::path& directory) {
                 if (event == Event::Return) { accept(); return true; }
                 return false;
             }
-            auto act = keys.feed(key_name(event));
+            auto name = key_name(event);
+            auto act = keys.feed(name);
+            if (act == Action::previous_filter || act == Action::next_filter) {
+                view.query.filter = cycle_filter(view.query.filter, act == Action::previous_filter);
+                view.cancel_visual();
+                view.reload();
+                keys.reset();
+                return true;
+            }
             if (view.navigate(act, std::max(1, screen.dimy() / 2 - 2))) return true;
-            if (view.visual() && keys.prefix() == 'd') { keys.reset(); act = Action::remove; }
-            if (view.visual() && keys.prefix() == 'y') { keys.reset(); act = Action::yank; }
+            if (view.visual() && keys.prefix() == "y") { keys.reset(); act = Action::yank; }
             switch (act) {
                 case Action::add: prompt(InputMode::add); break;
                 case Action::below: prompt(InputMode::below); break;
@@ -198,6 +205,7 @@ void run_tui(const std::filesystem::path& directory) {
                 case Action::edit: prompt(InputMode::edit); break;
                 case Action::search: prompt(InputMode::search); break;
                 case Action::command: prompt(InputMode::command); break;
+                case Action::sync: command({"sync", {}}); break;
                 case Action::visual: view.toggle_visual(); break;
                 case Action::escape:
                     if (view.visual()) view.cancel_visual();
@@ -217,6 +225,7 @@ void run_tui(const std::filesystem::path& directory) {
                     break;
                 }
                 case Action::yank: copy(view.selected_tasks()); break;
+                case Action::yank_all: command({"yank", "all"}); break;
                 case Action::paste: {
                     const auto tasks = storage.add(parse_markdown(clipboard_read(), true),
                                                    view.current() ? view.current()->id : "");
@@ -224,7 +233,7 @@ void run_tui(const std::filesystem::path& directory) {
                     else status = "Clipboard is empty";
                     break;
                 }
-                default: return !key_name(event).empty();
+                default: return !name.empty();
             }
         } catch (const std::exception& error) {
             status = error.what();
