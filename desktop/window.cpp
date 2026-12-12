@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "preferences.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -26,7 +27,9 @@
 #include <QMouseEvent>
 #include <QFrame>
 #include <QSizeGrip>
+#include <QSlider>
 #include <QStyledItemDelegate>
+#include <QSystemTrayIcon>
 #include <QTextEdit>
 #include <QThread>
 #include <QTimer>
@@ -46,6 +49,12 @@
 #include <QtGui/qguiapplication_platform.h>
 #include <xcb/xcb.h>
 #endif
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace todo {
 namespace {
@@ -53,6 +62,17 @@ namespace {
 constexpr int completion_role = Qt::UserRole + 1;
 constexpr int tags_role = Qt::UserRole + 2;
 constexpr int range_role = Qt::UserRole + 3;
+constexpr CommandInfo desktop_commands[] = {
+    {"backup", "", "Back up the SQLite database"},
+    {"details", "", "Edit notes and tags for the selected task"},
+    {"full", "", "Open the full-size window"},
+    {"import", "", "Import a Markdown file"},
+    {"opacity", "0.5–1.0", "Set the opacity of the window background"},
+    {"pin", "", "Toggle always on top"},
+    {"prefs", "", "Open appearance and startup preferences"},
+    {"quit", "", "Quit UniTodo"},
+    {"settings", "", "Open server, Token and certificate settings"},
+};
 
 const QString window_style = QStringLiteral(R"css(
     QWidget { color: #e3ece8; }
@@ -105,6 +125,69 @@ QToolButton* button(const QString& label, const QString& tooltip, QWidget* paren
     result->setCursor(Qt::PointingHandCursor);
     return result;
 }
+
+class TextDialogButtons : public QDialogButtonBox {
+public:
+    TextDialogButtons(StandardButtons actions, QWidget* parent) : QDialogButtonBox(actions, parent) {
+        for (auto* action_button : buttons()) action_button->setIcon(QIcon());
+    }
+};
+
+class ShortcutCapture : public QPushButton {
+public:
+    explicit ShortcutCapture(QWidget* parent) : QPushButton(parent) {
+        setObjectName("focusShortcut");
+        setAccessibleName("Show and focus shortcut");
+        setToolTip("Enter to record a shortcut. Esc cancels recording.");
+        connect(this, &QPushButton::clicked, this, [this] { begin_capture(); });
+        set_shortcut({});
+    }
+
+    const QKeySequence& shortcut() const { return shortcut_; }
+
+    void set_shortcut(const QKeySequence& shortcut) {
+        capturing_ = false;
+        shortcut_ = shortcut;
+        setText(shortcut_.isEmpty() ? "Set shortcut" : focus_shortcut_label(shortcut_));
+    }
+
+protected:
+    bool event(QEvent* event) override {
+        if (capturing_ && event->type() == QEvent::ShortcutOverride) {
+            event->accept();
+            return true;
+        }
+        if (capturing_ && event->type() == QEvent::FocusOut) set_shortcut(shortcut_);
+        if (event->type() != QEvent::KeyPress) return QPushButton::event(event);
+
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (capturing_) {
+            if (key->key() == Qt::Key_Escape) set_shortcut(shortcut_);
+            else if (!key->isAutoRepeat()) {
+                const QKeySequence captured(key->keyCombination());
+                if (valid_focus_shortcut(captured)) set_shortcut(captured);
+                else setText("Use a modifier and a key · Esc cancels");
+            }
+            return true;
+        }
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+            !(key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier | Qt::ShiftModifier))) {
+            begin_capture();
+            return true;
+        }
+        return QPushButton::event(event);
+    }
+
+private:
+    void begin_capture() {
+        setFocus();
+        capturing_ = true;
+        setText("Press a key combination · Esc cancels");
+    }
+
+    QKeySequence shortcut_;
+    bool capturing_ = false;
+};
 
 constexpr int toolbar_icon_size = 18;
 
@@ -307,6 +390,9 @@ protected:
             case Action::down: move_to(moveCursor(MoveDown, Qt::NoModifier)); return;
             case Action::first: move_to(moveCursor(MoveHome, Qt::NoModifier)); return;
             case Action::last: move_to(moveCursor(MoveEnd, Qt::NoModifier)); return;
+            case Action::toggle:
+                if (auto* item = currentItem()) emit itemActivated(item, currentColumn());
+                return;
             case Action::page_up:
             case Action::page_down:
                 if (name.startsWith("Ctrl+")) { half_page(action == Action::page_up); return; }
@@ -505,6 +591,58 @@ void request_window_focus(QWidget* window) {
 #endif
 }
 
+bool has_window_focus(QWidget* window) {
+    if (window->isActiveWindow()) return true;
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+    if (auto* connection = x11_connection(); connection && window->windowHandle()) {
+        // Qt can miss the activation state of tool windows on XWayland.
+        auto cookie = xcb_get_input_focus(connection);
+        std::unique_ptr<xcb_get_input_focus_reply_t, decltype(&std::free)> focus(
+            xcb_get_input_focus_reply(connection, cookie, nullptr), &std::free);
+        return focus && focus->focus == window->windowHandle()->winId();
+    }
+#endif
+    return false;
+}
+
+bool set_native_pin(QWidget* window, bool pinned) {
+#ifdef Q_OS_WIN
+    return SetWindowPos(reinterpret_cast<HWND>(window->winId()), pinned ? HWND_TOPMOST : HWND_NOTOPMOST,
+        0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#elif defined(UNITODO_XCB) && QT_CONFIG(xcb)
+    if (auto* connection = x11_connection(); connection && window->windowHandle()) {
+        constexpr char state_name[] = "_NET_WM_STATE";
+        constexpr char above_name[] = "_NET_WM_STATE_ABOVE";
+        auto id = static_cast<xcb_window_t>(window->windowHandle()->winId());
+        auto state_cookie = xcb_intern_atom(connection, false, sizeof(state_name) - 1, state_name);
+        auto above_cookie = xcb_intern_atom(connection, false, sizeof(above_name) - 1, above_name);
+        auto geometry_cookie = xcb_get_geometry(connection, id);
+        std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> state(
+            xcb_intern_atom_reply(connection, state_cookie, nullptr), &std::free);
+        std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> above(
+            xcb_intern_atom_reply(connection, above_cookie, nullptr), &std::free);
+        std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry(
+            xcb_get_geometry_reply(connection, geometry_cookie, nullptr), &std::free);
+        if (!state || !above || !geometry) return false;
+
+        xcb_client_message_event_t event{};
+        event.response_type = XCB_CLIENT_MESSAGE;
+        event.format = 32;
+        event.window = id;
+        event.type = state->atom;
+        event.data.data32[0] = pinned ? 1 : 0; // EWMH add or remove.
+        event.data.data32[1] = above->atom;
+        event.data.data32[3] = 1; // Application request.
+        xcb_send_event(connection, false, geometry->root,
+            XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+            reinterpret_cast<const char*>(&event));
+        xcb_flush(connection);
+        return true;
+    }
+#endif
+    return false;
+}
+
 }
 
 Window::Window(std::filesystem::path directory)
@@ -622,6 +760,7 @@ Window::Window(std::filesystem::path directory)
     connect(add, &QToolButton::clicked, this, [this] { action(Action::add); });
     connect(enter, &QToolButton::clicked, this, [this] { accept_prompt(); });
     connect(input_, &QLineEdit::returnPressed, this, [this] { accept_prompt(); });
+    connect(input_, &QLineEdit::textEdited, this, [this] { command_completion_.reset(); });
     connect(help, &QToolButton::clicked, this, &Window::keyboard_help);
     connect(sync_button_, &QToolButton::clicked, this, [this] { start_sync(true); });
     connect(pin_button_, &QToolButton::clicked, this, [this] { set_pinned(!pinned_); });
@@ -667,7 +806,7 @@ Window::Window(std::filesystem::path directory)
         preferences_.setValue("geometry", saveGeometry());
     });
 
-    opacity_ = std::clamp(preferences_.value("opacity", 0.89).toDouble(), 0.35, 1.0);
+    opacity_ = std::clamp(preferences_.value("opacity", default_background_opacity).toDouble(), 0.5, 1.0);
     set_pinned(preferences_.value("pinned", true).toBool());
     resize(pinned_ ? QSize(438, 362) : QSize(710, 525));
     auto old_geometry = preferences_.value(pinned_ ? "overlayGeometry" : "windowGeometry");
@@ -690,16 +829,22 @@ void Window::dispatch(const QString& command) {
     guarded([&] {
         if (command == "background") return;
         if (command == "quick") { quick_add(); return; }
-        if (command == "toggle" && isVisible() && !isMinimized() && isActiveWindow()) {
+        if (command == "toggle" && isVisible() && !isMinimized() && has_window_focus(this)) {
             hide();
             return;
         }
-        if (command == "pin") set_pinned(!pinned_);
+        if (command == "pin") { set_pinned(!pinned_); return; }
         if (command == "full") show_full();
         refresh();
         present(this);
     });
 }
+
+#ifdef Q_OS_WIN
+void Window::set_windows_focus_handler(std::function<void(const QKeySequence&)> handler) {
+    windows_focus_handler_ = std::move(handler);
+}
+#endif
 
 void Window::set_pinned(bool pinned) {
     if (windowFlags().testFlag(Qt::FramelessWindowHint) && pinned_ == pinned) return;
@@ -707,11 +852,16 @@ void Window::set_pinned(bool pinned) {
     const auto bounds = geometry();
     pinned_ = pinned;
     preferences_.setValue("pinned", pinned_);
-    auto flags = Qt::Window | Qt::FramelessWindowHint;
+    pin_button_->setChecked(pinned_);
+    if (visible && set_native_pin(this, pinned_)) return;
+    auto type = Qt::Window;
+#ifdef Q_OS_LINUX
+    if (QSystemTrayIcon::isSystemTrayAvailable()) type = Qt::Tool;
+#endif
+    auto flags = type | Qt::FramelessWindowHint;
     if (pinned_) flags |= Qt::WindowStaysOnTopHint;
     setWindowFlags(flags);
     setGeometry(bounds);
-    pin_button_->setChecked(pinned_);
     if (visible) present(this);
     update();
 }
@@ -735,6 +885,7 @@ void Window::present(QWidget* window) {
     window->raise();
     request_window_focus(window);
     if (window == this) {
+        if (windowFlags().testFlag(Qt::WindowStaysOnTopHint) != pinned_) set_native_pin(this, pinned_);
         if (input_mode_ == Input::none) list_->setFocus();
         else input_->setFocus();
         sync_soon_->start(150);
@@ -748,13 +899,14 @@ void Window::keyboard_help() {
     QVBoxLayout layout(&dialog);
     QLineEdit search(&dialog);
     search.setAccessibleName("Search keyboard shortcuts");
-    QLabel status("j/k Move   gg/G First/last   / Search   n/N Matches", &dialog);
+    QLabel status("j/k Move   gg/G First/last   / Search   Enter Open", &dialog);
     status.setTextFormat(Qt::PlainText);
     status.setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     ShortcutTable table(search, status, &dialog);
     table.setHeaderLabels({"Keys", "Action"});
     table.setColumnWidth(0, 230);
     table.setUniformRowHeights(true);
+    table.setExpandsOnDoubleClick(false);
     table.setAlternatingRowColors(true);
     table.setStyleSheet("QTreeWidget { background: #17211e; alternate-background-color: #1e2b26; }"
                         "QHeaderView::section { background: #263e35; padding: 6px; border: 0; }");
@@ -762,25 +914,31 @@ void Window::keyboard_help() {
     layout.addWidget(&search);
     layout.addWidget(&status);
 
-    auto section = [&](const QString& name, std::initializer_list<std::pair<QString, QString>> rows,
-                       bool runnable = false) {
+    auto heading_for = [&](const QString& name) {
         auto* heading = new QTreeWidgetItem(&table, {name});
         heading->setFirstColumnSpanned(true);
         auto font = heading->font(0);
         font.setBold(true);
         heading->setFont(0, font);
+        return heading;
+    };
+    auto add_row = [](QTreeWidgetItem* heading, const QString& keys, const QString& action) {
+        auto* entry = new QTreeWidgetItem(heading, {keys, action});
+        entry->setForeground(0, QColor("#adf3d2"));
+        return entry;
+    };
+    auto section = [&](const QString& name, std::initializer_list<std::pair<QString, QString>> rows) {
+        auto* heading = heading_for(name);
         for (const auto& [keys, action] : rows) {
-            auto* entry = new QTreeWidgetItem(heading, {keys, action});
-            entry->setForeground(0, QColor("#adf3d2"));
-            if (runnable) entry->setData(0, Qt::UserRole, keys);
+            add_row(heading, keys, action);
         }
-        heading->setExpanded(true);
+        heading->setExpanded(rows.size() <= 8);
     };
     section("Normal", {
         {"↑ / ↓   k / j", "Select the previous or next task"},
         {"L / H", "Switch forward or back through the filters"},
         {"a   o / O", "Add at the end, below or above"},
-        {"e", "Edit title"},
+        {"e / E", "Edit title or task details"},
         {"Enter", "Complete or reopen"},
         {"d   u", "Delete or undo"},
         {"gg / G   Ctrl+u / Ctrl+d", "Jump to first or last, or scroll half a page"},
@@ -792,20 +950,30 @@ void Window::keyboard_help() {
         {"/   n / N", "Search, or go to next or previous match"},
         {"R (Shift+r)", "Sync now"},
         {"?   :", "Show keyboard shortcuts or enter a command"},
+        {"Tab / Shift+Tab", "Cycle completions while entering a command"},
     });
-    section("Commands (Enter to run)", {
-        {":details", "Edit notes and tags for the selected task"},
-        {":settings", "Open sync settings"},
-        {":import", "Import a Markdown file"},
-        {":backup", "Back up the SQLite database"},
-        {":yank all", "Copy all tasks as Markdown"},
-        {":w", "Sync now"},
-        {":q", "Hide the window"},
-        {":quit", "Quit UniTodo"},
-    }, true);
+    auto* command_section = heading_for("Commands");
+    for (auto commands : {common_commands(), std::span<const CommandInfo>(desktop_commands)}) {
+        for (const auto& info : commands) {
+            auto name = ":" + q(info.name);
+            bool has_arguments = !info.arguments.empty();
+            auto* row = add_row(command_section, has_arguments ? name + " " + q(info.arguments) : name,
+                q(info.description));
+            row->setData(0, Qt::UserRole, name);
+            row->setData(0, Qt::UserRole + 1, has_arguments);
+        }
+    }
+    add_row(command_section, ":yank all", "Copy all tasks as Markdown")->setData(0, Qt::UserRole, ":yank all");
+    command_section->sortChildren(0, Qt::AscendingOrder);
     QString chosen_command;
+    bool choose_arguments = false;
     connect(&table, &QTreeWidget::itemActivated, &dialog, [&](QTreeWidgetItem* item) {
+        if (item->childCount()) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
         chosen_command = item->data(0, Qt::UserRole).toString();
+        choose_arguments = item->data(0, Qt::UserRole + 1).toBool();
         if (!chosen_command.isEmpty()) dialog.accept();
     });
     section("Visual Line", {
@@ -820,18 +988,17 @@ void Window::keyboard_help() {
         {"Esc", "Cancel and return to Normal"},
     });
     section("Window", {
+        {preferences_.value("focusShortcutHint", focus_shortcut_label(default_focus_shortcut())).toString(), "Show and focus UniTodo"},
 #ifdef _WIN32
-        {"Win+Alt+U", "Show and focus UniTodo"},
         {"Win+Alt+N", "Quick add"},
 #else
-        {"Super+J", "Show and focus UniTodo"},
         {"Super+Shift+O", "Toggle always on top"},
         {"Super+Shift+A", "Quick add"},
 #endif
         {"Ctrl+Shift+P", "Toggle always on top inside UniTodo"},
         {"Ctrl+Shift+arrow", "Move the window from the task list"},
     });
-    QDialogButtonBox buttons(QDialogButtonBox::Close, &dialog);
+    TextDialogButtons buttons(QDialogButtonBox::Close, &dialog);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout.addWidget(&buttons);
     table.setCurrentItem(table.topLevelItem(0));
@@ -840,7 +1007,10 @@ void Window::keyboard_help() {
     if (input_mode_ == Input::none) list_->setFocus();
     else input_->setFocus();
     if (result == QDialog::Accepted && !chosen_command.isEmpty()) {
-        guarded([&] { command(parse_command(u(chosen_command))); });
+        if (choose_arguments) {
+            prompt(Input::command);
+            input_->setText(chosen_command.mid(1) + " ");
+        } else guarded([&] { command(parse_command(u(chosen_command), desktop_commands)); });
     }
 }
 
@@ -848,7 +1018,7 @@ void Window::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     auto body = QColor("#17211e");
-    if (pinned_) body.setAlphaF(std::clamp(opacity_ - (isActiveWindow() ? 0.0 : 0.11), 0.22, 1.0));
+    body.setAlphaF(opacity_);
     painter.setBrush(body);
     painter.setPen(QPen(QColor(129, 172, 153, 128)));
     painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
@@ -914,7 +1084,13 @@ bool Window::eventFilter(QObject* object, QEvent* event) {
     auto* key = static_cast<QKeyEvent*>(event);
     if (object == input_) {
         if (key->key() == Qt::Key_Escape) { cancel_prompt(); return true; }
-        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) return true;
+        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
+            if (input_mode_ == Input::command) {
+                const bool backwards = key->key() == Qt::Key_Backtab || key->modifiers().testFlag(Qt::ShiftModifier);
+                input_->setText(q(command_completion_.cycle(u(input_->text()), backwards, desktop_commands)));
+            }
+            return true;
+        }
         return false;
     }
     if (object == list_) {
@@ -1049,6 +1225,7 @@ void Window::guarded(const std::function<void()>& work) {
 
 void Window::prompt(Input mode) {
     input_mode_ = mode;
+    command_completion_.reset();
     input_id_ = view_.current() ? view_.current()->id : std::string{};
     input_->clear();
     input_->setPlaceholderText({});
@@ -1089,10 +1266,14 @@ void Window::accept_prompt() {
     guarded([&] {
         auto value = u(input_->text());
         auto mode = input_mode_;
-        if (mode == Input::search || mode == Input::command) {
+        if (mode == Input::command) {
+            auto parsed = parse_command(value, desktop_commands);
             cancel_prompt();
-            if (mode == Input::search) { view_.search(value); refresh(); }
-            else command(parse_command(value));
+            command(parsed);
+        } else if (mode == Input::search) {
+            cancel_prompt();
+            view_.search(value);
+            refresh();
         } else if (mode == Input::edit) {
             store_.edit({input_id_}, {{"title", value}});
             cancel_prompt();
@@ -1122,6 +1303,7 @@ void Window::action(Action action) {
                 select_filter(cycle_filter(view_.query.filter, action == Action::previous_filter));
                 return;
             case Action::edit: prompt(Input::edit); return;
+            case Action::details: details(); return;
             case Action::add: prompt(Input::add); return;
             case Action::above: prompt(Input::above); return;
             case Action::below: prompt(Input::below); return;
@@ -1179,6 +1361,7 @@ void Window::command(const Command& command) {
     else if (command.name == "pin") set_pinned(!pinned_);
     else if (command.name == "full") show_full();
     else if (command.name == "details") details();
+    else if (command.name == "prefs") desktop_preferences();
     else if (command.name == "settings") settings();
     else if (command.name == "import") import_file();
     else if (command.name == "backup") backup();
@@ -1186,8 +1369,8 @@ void Window::command(const Command& command) {
     else if (command.name == "opacity") {
         std::size_t used = 0;
         double value = std::stod(command.argument, &used);
-        if (used != command.argument.size() || !std::isfinite(value) || value < 0.35 || value > 1.0) {
-            throw InputError("Opacity must be between 0.35 and 1.0");
+        if (used != command.argument.size() || !std::isfinite(value) || value < 0.5 || value > 1.0) {
+            throw InputError("Opacity must be between 0.5 and 1.0");
         }
         opacity_ = value;
         preferences_.setValue("opacity", value);
@@ -1259,8 +1442,11 @@ void Window::details() {
     form.addRow("Title", &title);
     form.addRow("Note", &note);
     form.addRow("Tags", &tags);
-    QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     form.addRow(&buttons);
+    auto* save_shortcut = new QShortcut(&dialog);
+    save_shortcut->setKeys({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
+    connect(save_shortcut, &QShortcut::activated, buttons.button(QDialogButtonBox::Save), &QPushButton::click);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         try {
             Json changes = Json::object();
@@ -1282,7 +1468,151 @@ void Window::details() {
         }
     });
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    note.setFocus();
     dialog.exec();
+}
+
+void Window::desktop_preferences() {
+    const auto original_opacity = opacity_;
+    const bool original_autostart = login_autostart_enabled();
+    QDialog dialog(this);
+    dialog.setWindowTitle("Desktop Preferences");
+    dialog.setMinimumWidth(420);
+    dialog.setStyleSheet("QPushButton:focus { border-color: #8be0ba; }");
+    QFormLayout form(&dialog);
+    QLabel transparency_label("Transparency", &dialog);
+    transparency_label.setObjectName("transparencyLabel");
+    QSlider transparency(Qt::Horizontal, &dialog);
+    transparency.setAccessibleName("Background transparency");
+    transparency.setRange(0, 50);
+    transparency.setValue(qRound((1.0 - opacity_) * 100));
+    QLabel percent(QString("%1%").arg(transparency.value()), &dialog);
+    percent.setFixedWidth(40);
+    auto* controls = new QHBoxLayout;
+    controls->addWidget(&transparency, 1);
+    controls->addWidget(&percent);
+    form.addRow(&transparency_label, controls);
+    connect(&transparency, &QSlider::valueChanged, &dialog, [&](int value) {
+        percent.setText(QString("%1%").arg(value));
+        opacity_ = 1.0 - value / 100.0;
+        update();
+    });
+
+    QLabel login_label("Login", &dialog);
+    login_label.setObjectName("loginLabel");
+    QCheckBox autostart("Start in the tray at login", &dialog);
+    autostart.setChecked(original_autostart);
+    form.addRow(&login_label, &autostart);
+
+    QLabel focus_label("Focus shortcut", &dialog);
+    focus_label.setObjectName("focusShortcutLabel");
+    ShortcutCapture focus(&dialog);
+    QLabel feedback(&dialog);
+    feedback.setTextFormat(Qt::PlainText);
+    feedback.setWordWrap(true);
+    QKeySequence original_shortcut;
+    try {
+#ifdef Q_OS_WIN
+        if (!windows_focus_handler_) throw InputError("Global shortcuts are disabled");
+#endif
+        original_shortcut = configured_focus_shortcut();
+        focus.set_shortcut(original_shortcut);
+    } catch (const std::exception& error) {
+        focus.setEnabled(false);
+        feedback.setText(q(error.what()));
+    }
+    form.addRow(&focus_label, &focus);
+    form.addRow(&feedback);
+    QLabel keys("j/k Move   h/l Adjust   R Reset   Ctrl+Enter Save", &dialog);
+    keys.setObjectName("summary");
+    form.addRow(&keys);
+    TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel | QDialogButtonBox::Reset, &dialog);
+    form.addRow(&buttons);
+    auto* reset = buttons.button(QDialogButtonBox::Reset);
+    connect(reset, &QPushButton::clicked, &dialog, [&] {
+        transparency.setValue(default_transparency_percent);
+        autostart.setChecked(default_login_autostart);
+        if (focus.isEnabled()) focus.set_shortcut(default_focus_shortcut());
+        feedback.setText("Defaults selected. Save to apply.");
+    });
+
+    const std::pair<QLabel*, QWidget*> rows[] = {
+        {&transparency_label, &transparency}, {&login_label, &autostart}, {&focus_label, &focus},
+    };
+    for (const auto& row : rows) {
+        auto* label = row.first;
+        const auto normal_font = label->font();
+        const auto normal_size = label->sizeHint();
+        auto bold_font = normal_font;
+        bold_font.setBold(true);
+        label->setFont(bold_font);
+        label->setMinimumSize(normal_size.expandedTo(label->sizeHint()));
+        label->setFont(normal_font);
+    }
+    auto highlight_row = [&](QWidget* current) {
+        for (const auto& [label, control] : rows) {
+            label->setStyleSheet(control == current ? "color: #adf3d2; font-weight: bold;" : "");
+        }
+    };
+    auto focus_changed = connect(qApp, &QApplication::focusChanged, &dialog, [&](QWidget*, QWidget* current) {
+        if (current && dialog.isAncestorOf(current)) highlight_row(current);
+    });
+    QList<QWidget*> options{&transparency, &autostart};
+    if (focus.isEnabled()) options.append(&focus);
+    auto move_focus = [&](bool backwards) {
+        auto current = options.indexOf(dialog.focusWidget());
+        if (current < 0) current = backwards ? 0 : options.size() - 1;
+        auto step = backwards ? options.size() - 1 : 1;
+        options[(current + step) % options.size()]->setFocus();
+    };
+    auto bind = [&](QWidget* parent, const QList<QKeySequence>& sequences, auto handler) {
+        auto* shortcut = new QShortcut(parent);
+        shortcut->setKeys(sequences);
+        if (parent != &dialog) shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, &dialog, handler);
+    };
+    bind(&dialog, {QKeySequence(Qt::Key_J), QKeySequence(Qt::Key_Down)}, [&] { move_focus(false); });
+    bind(&dialog, {QKeySequence(Qt::Key_K), QKeySequence(Qt::Key_Up)}, [&] { move_focus(true); });
+    bind(&transparency, {QKeySequence(Qt::Key_H)}, [&] { transparency.triggerAction(QAbstractSlider::SliderSingleStepSub); });
+    bind(&transparency, {QKeySequence(Qt::Key_L)}, [&] { transparency.triggerAction(QAbstractSlider::SliderSingleStepAdd); });
+    bind(&autostart, {QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)}, [&] { autostart.click(); });
+    bind(&dialog, {QKeySequence(Qt::SHIFT | Qt::Key_R)}, [&] { reset->click(); });
+    bind(&dialog, {QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)}, [&] {
+        buttons.button(QDialogButtonBox::Save)->click();
+    });
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        const bool autostart_changed = autostart.isChecked() != original_autostart;
+        const auto shortcut = focus.shortcut();
+        try {
+            if (autostart_changed) set_login_autostart(autostart.isChecked());
+            try {
+                if (focus.isEnabled() && shortcut != original_shortcut) {
+#ifdef Q_OS_WIN
+                    windows_focus_handler_(shortcut);
+#elif defined(Q_OS_LINUX)
+                    set_gnome_focus_shortcut(shortcut);
+#endif
+                    preferences_.setValue("focusShortcutHint", focus_shortcut_label(shortcut));
+                }
+            } catch (...) {
+                if (autostart_changed) set_login_autostart(original_autostart);
+                throw;
+            }
+            preferences_.setValue("opacity", opacity_);
+            dialog.accept();
+        } catch (const std::exception& error) {
+            feedback.setText(q(error.what()));
+        }
+    });
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    transparency.setFocus();
+    highlight_row(&transparency);
+    auto result = dialog.exec();
+    disconnect(focus_changed);
+    if (result != QDialog::Accepted) {
+        opacity_ = original_opacity;
+        update();
+    }
 }
 
 void Window::settings() {
@@ -1301,7 +1631,7 @@ void Window::settings() {
     form.addRow("Server URL", &url);
     form.addRow("Token", &token);
     form.addRow(&use_ca, &choose_ca);
-    QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     form.addRow(&buttons);
     connect(&choose_ca, &QPushButton::clicked, &dialog, [&] {
         auto path = QFileDialog::getOpenFileName(&dialog, "Choose a CA certificate", {}, "PEM (*.pem *.crt);;All files (*)");

@@ -25,7 +25,7 @@ Action Keymap::feed(std::string_view key) {
         {"j", Action::down}, {"k", Action::up}, {"Down", Action::down},
         {"Up", Action::up}, {"Home", Action::first}, {"End", Action::last},
         {"G", Action::last}, {"Ctrl+d", Action::page_down}, {"Ctrl+u", Action::page_up},
-        {"PageDown", Action::page_down}, {"PageUp", Action::page_up}, {"e", Action::edit},
+        {"PageDown", Action::page_down}, {"PageUp", Action::page_up}, {"e", Action::edit}, {"E", Action::details},
         {"Enter", Action::toggle}, {"o", Action::below}, {"O", Action::above},
         {"u", Action::undo},
         {"H", Action::previous_filter}, {"L", Action::next_filter},
@@ -128,12 +128,79 @@ bool TaskView::is_selected(int index) const {
     return index >= first_selected() && index <= last_selected();
 }
 
-Command parse_command(std::string_view input) {
+std::span<const CommandInfo> common_commands() {
+    static constexpr CommandInfo commands[] = {
+        {"filter", "pending|all|completed", "Show tasks by completion state"},
+        {"nohl", "", "Clear the task search"},
+        {"q", "", "Hide the window or leave the TUI"},
+        {"set", "completed=true|false", "Show all tasks or only pending ones"},
+        {"sort", "manual|created|title", "Change task order"},
+        {"sync", "", "Sync now"},
+        {"tag", "[name]", "Filter by tag, or clear the tag filter"},
+        {"w", "", "Sync now"},
+        {"yank", "[all]", "Copy selected tasks or all tasks as Markdown"},
+    };
+    return commands;
+}
+
+namespace {
+std::vector<std::string_view> matching_commands(std::string_view prefix, std::span<const CommandInfo> additional) {
+    std::vector<std::string_view> matches;
+    for (auto commands : {common_commands(), additional}) {
+        for (const auto& command : commands) {
+            if (command.name.starts_with(prefix)) matches.push_back(command.name);
+        }
+    }
+    std::sort(matches.begin(), matches.end());
+    return matches;
+}
+}
+
+Command parse_command(std::string_view input, std::span<const CommandInfo> additional_commands) {
     auto text = trim(input);
-    if (!text.empty() && text.front() == ':') text.erase(0, 1);
+    if (!text.empty() && text.front() == ':') text = trim(std::string_view(text).substr(1));
     auto split = text.find_first_of(" \t");
-    if (split == std::string::npos) return {text, {}};
-    return {text.substr(0, split), trim(std::string_view(text).substr(split + 1))};
+    Command command{text.substr(0, split), {}};
+    if (split != std::string::npos) command.argument = trim(std::string_view(text).substr(split + 1));
+    if (command.name.empty()) return command;
+
+    auto matches = matching_commands(command.name, additional_commands);
+    if (std::find(matches.begin(), matches.end(), command.name) != matches.end()) return command;
+    if (matches.empty()) throw InputError("Unknown command: " + command.name);
+    if (matches.size() > 1) {
+        std::string choices(matches.front());
+        for (auto match : std::span(matches).subspan(1)) {
+            choices += ", ";
+            choices += match;
+        }
+        throw InputError("Ambiguous command: " + command.name + " (" + choices + ")");
+    }
+    command.name = matches.front();
+    return command;
+}
+
+void CommandCompletion::reset() {
+    matches_.clear();
+    completed_.clear();
+    index_ = 0;
+}
+
+std::string CommandCompletion::cycle(std::string_view input, bool backwards, std::span<const CommandInfo> additional) {
+    if (!matches_.empty() && input == completed_) {
+        auto step = backwards ? matches_.size() - 1 : 1;
+        index_ = (index_ + step) % matches_.size();
+    } else {
+        reset();
+        auto prefix = input;
+        if (prefix.starts_with(':')) prefix.remove_prefix(1);
+        if (prefix.find_first_of(" \t") != std::string_view::npos) return std::string(input);
+        matches_ = matching_commands(prefix, additional);
+        if (matches_.empty()) return std::string(input);
+        index_ = backwards ? matches_.size() - 1 : 0;
+    }
+    completed_ = input.starts_with(':') ? ":" : "";
+    completed_ += matches_[index_];
+    return completed_;
 }
 
 bool view_command(TaskView& view, const Command& command) {

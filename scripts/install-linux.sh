@@ -35,7 +35,12 @@ Exec="$desktop_exe" --quick
 DESKTOP
 
 install -d "$config_home/autostart"
-cat > "$config_home/autostart/unitodo.desktop" <<DESKTOP
+autostart_file="$config_home/autostart/unitodo.desktop"
+autostart_hidden=false
+if [ -f "$autostart_file" ] && grep -Eiq '^(Hidden=true|X-GNOME-Autostart-enabled=false)$' "$autostart_file"; then
+    autostart_hidden=true
+fi
+cat > "$autostart_file" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=UniTodo
@@ -43,12 +48,13 @@ Exec="$desktop_exe" --background
 TryExec=$prefix/bin/unitodo
 Icon=checkbox-checked-symbolic
 Terminal=false
+Hidden=$autostart_hidden
 DESKTOP
 
 case "${XDG_CURRENT_DESKTOP:-}" in
     *GNOME*)
         if [ "${UNITODO_SKIP_SHORTCUTS:-0}" != 1 ]; then
-            "$project/scripts/linux-shortcuts.py" "$prefix/bin/unitodo"
+            "$project/scripts/linux-shortcuts.py" "$prefix/bin/unitodo" --preserve-bindings
         fi
         ;;
 esac

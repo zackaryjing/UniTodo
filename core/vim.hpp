@@ -2,6 +2,7 @@
 
 #include "store.hpp"
 
+#include <span>
 #include <string_view>
 
 namespace todo {
@@ -11,7 +12,7 @@ Filter cycle_filter(Filter current, bool backwards);
 enum class Action {
     none, up, down, first, last, page_up, page_down, edit, below, above, remove, toggle,
     undo, move_down, move_up, yank, yank_all, paste, visual, search, next, previous, command, escape, add,
-    previous_filter, next_filter, sync
+    previous_filter, next_filter, sync, details
 };
 
 class Keymap {
@@ -57,7 +58,26 @@ struct Command {
     std::string name;
     std::string argument;
 };
-Command parse_command(std::string_view text);
+
+struct CommandInfo {
+    std::string_view name;
+    std::string_view arguments;
+    std::string_view description;
+};
+
+std::span<const CommandInfo> common_commands();
+Command parse_command(std::string_view text, std::span<const CommandInfo> additional_commands = {});
 bool view_command(TaskView& view, const Command& command);
+
+class CommandCompletion {
+public:
+    void reset();
+    std::string cycle(std::string_view input, bool backwards, std::span<const CommandInfo> additional_commands = {});
+
+private:
+    std::vector<std::string_view> matches_;
+    std::string completed_;
+    std::size_t index_ = 0;
+};
 
 }

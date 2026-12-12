@@ -39,12 +39,17 @@ void run_tui(const std::filesystem::path& directory) {
     Store storage(directory);
     TaskView view(storage);
     Keymap keys;
+    CommandCompletion command_completion;
     InputMode input_mode = InputMode::none;
     std::string text_entry;
     std::string input_id;
     std::string status;
     auto version = storage.data_version();
-    auto input = Input(&text_entry, "Type and press Enter");
+    int cursor = 0;
+    InputOption input_options;
+    input_options.cursor_position = &cursor;
+    input_options.on_change = [&] { command_completion.reset(); };
+    auto input = Input(&text_entry, "Type and press Enter", input_options);
 
     std::mutex mutex;
     std::condition_variable condition;
@@ -107,6 +112,7 @@ void run_tui(const std::filesystem::path& directory) {
     auto prompt = [&](InputMode mode) {
         if (mode == InputMode::edit && !view.current()) return;
         input_mode = mode;
+        command_completion.reset();
         input_id = view.current() ? view.current()->id : "";
         text_entry = mode == InputMode::edit ? view.current()->title :
             mode == InputMode::search ? view.query.search : "";
@@ -120,7 +126,9 @@ void run_tui(const std::filesystem::path& directory) {
         } else if (mode == InputMode::search) {
             view.search(text_entry);
         } else if (mode == InputMode::command) {
-            command(parse_command(text_entry));
+            auto parsed = parse_command(text_entry);
+            status.clear();
+            command(parsed);
         } else {
             auto anchor = (mode == InputMode::above || mode == InputMode::below) ? input_id : "";
             auto task = storage.add({{text_entry, false, {}, {}}}, anchor, mode == InputMode::above).front();
@@ -185,6 +193,11 @@ void run_tui(const std::filesystem::path& directory) {
             if (input_mode != InputMode::none) {
                 if (event == Event::Escape) { input_mode = InputMode::none; keys.reset(); return true; }
                 if (event == Event::Return) { accept(); return true; }
+                if (input_mode == InputMode::command && (event == Event::Tab || event == Event::TabReverse)) {
+                    text_entry = command_completion.cycle(text_entry, event == Event::TabReverse);
+                    cursor = static_cast<int>(text_entry.size());
+                    return true;
+                }
                 return false;
             }
             auto name = key_name(event);

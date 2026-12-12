@@ -15,7 +15,7 @@ UniTodo 是个人 Todo 工具。Ubuntu 和 Windows 的 Qt Widgets 界面、CLI �
 | `Ctrl+Shift+方向键` | 在任务列表中移动窗口 |
 | `?` | 打开键位表，`j` / `k` 或方向键循环浏览，`gg` / `G` 跳首尾，`/` 搜索，`Esc` 关闭 |
 
-GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。可用 `Alt+Tab` 切回打开的主窗，拖动窗口顶部，或用 GNOME 的 `Super+Shift+←/→` 在屏幕之间移动窗口。
+GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。有系统托盘时，主窗打开也只显示托盘小图标，可从托盘菜单或用 `Super+J` 唤起。可拖动窗口顶部，也可用 GNOME 的 `Super+Shift+←/→` 在屏幕之间移动窗口。
 
 键位表里输入 `/gg`、`/V` 或 `/scroll` 可查找键位和操作说明。输入时会预览匹配，按 `Enter` 确认，`n` / `N` 切换匹配。选中命令后再按 `Enter` 可以执行。
 
@@ -24,7 +24,7 @@ GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。可用 `Alt+Ta
 | 按键 | 操作 |
 |---|---|
 | `↑` / `↓` 或 `k` / `j`，`gg` / `G`，`Ctrl+d` / `Ctrl+u` | 选择任务、跳到首尾和翻半页 |
-| `a`，`o` / `O`，`e` | 在末尾、当前项下方或上方新建，编辑标题 |
+| `a`，`o` / `O`，`e` / `E` | 在末尾、当前项下方或上方新建，编辑标题或打开桌面任务详情 |
 | `Enter`，`d`，`u`，`J` / `K` | 切换完成、删除、撤销、移动排序 |
 | `L` / `H` | 在 Pending、All、Done 之间正向或反向切换 |
 | `V`（`Shift+v`），`yy` 或 `<Space>y`，`p` 或 `<Space>p` | 进入 Visual Line 整行选择、复制 Markdown、从剪贴板导入 |
@@ -36,6 +36,10 @@ GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。可用 `Alt+Ta
 `Space` 是 Leader。`vag` 或 `<Space>vag` 复制全部任务。在 Visual Line 中用 `y` 或 `<Space>y` 复制选中的任务，`d` 删除，`Enter` 切换完成状态，`Esc` 退出整行选择。
 
 点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:backup` 备份，`:quit` 退出进程。
+
+命令支持唯一前缀，例如 `:fil all` 或桌面端的 `:det`。完整命令优先。如果前缀匹配多个命令，会列出候选。在 `:` 模式按 `Tab` / `Shift+Tab` 循环补全命令名。桌面的 `?` 列出命令及参数，长分组可以用 `Enter` 展开或折叠。
+
+桌面端用 `:prefs` 调整 `0%–50%` 的背景透明度、登录自启动和全局唤起键。用 `j/k` 或上下方向键选项，`h/l` 或左右方向键调透明度。`Enter` 切换自启动或开始录入组合键，`Esc` 退出录入或取消修改，`Ctrl+Enter` 保存。`R` 或 **Reset** 恢复初始值，Ubuntu 默认为 `11%` 透明度、登录自启和 `Super+J`。保存后新唤起键立即注册，冲突时保留原组合。`:settings` 单独管理服务地址、Token 和证书。`E` 打开任务详情并聚焦备注，`Ctrl+Enter` 保存。
 
 ```sh
 todo add '跑完模型实验' --tag research
@@ -62,7 +66,7 @@ ctest --test-dir build --output-on-failure
 ./scripts/install-linux.sh build
 ```
 
-要更改 GNOME 快捷键，可用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。安装时可用 `UNITODO_SKIP_SHORTCUTS=1` 保留手动配置。
+用 `:prefs` 更改 GNOME 全局唤起键。也可以用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。重新安装会保留已有的快捷键和登录自启动选择。
 
 Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。执行 `scripts/build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，使用实际的安装路径。构建输出在 `build-windows/package/bin`。运行 `unitodo.exe` 后可用 `Win+Alt+U` 聚焦窗口，`Win+Alt+N` 快速添加。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。用 `unitodo.exe --background` 启动通知区域入口。全局快捷键的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `toggleKey` 与 `quickKey` 字符串值中修改。
 

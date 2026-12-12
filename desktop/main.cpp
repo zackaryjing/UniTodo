@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "preferences.hpp"
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
@@ -70,33 +71,84 @@ public:
     explicit Hotkeys(todo::Window& window) : window_(window) {
         QSettings settings;
         if (settings.value("globalHotkeys", true).toBool()) {
-            focus_ = register_key(10, settings.value("toggleKey", "U").toString());
-            quick_ = register_key(11, settings.value("quickKey", "N").toString());
+            focus_ = register_key(focus_id_, todo::configured_focus_shortcut());
+            quick_ = register_key(11, QKeySequence::fromString("Meta+Alt+" + settings.value("quickKey", "N").toString()));
+            window_.set_windows_focus_handler([this](const auto& shortcut) { update_focus(shortcut); });
         }
         qApp->installNativeEventFilter(this);
     }
 
     ~Hotkeys() override {
         qApp->removeNativeEventFilter(this);
-        if (focus_) UnregisterHotKey(nullptr, 10);
+        if (focus_) UnregisterHotKey(nullptr, focus_id_);
         if (quick_) UnregisterHotKey(nullptr, 11);
     }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override {
         const auto* event = static_cast<MSG*>(message);
-        if (event->message != WM_HOTKEY || (event->wParam != 10 && event->wParam != 11)) return false;
-        window_.dispatch(event->wParam == 10 ? "show" : "quick");
+        if (event->message != WM_HOTKEY || (event->wParam != static_cast<WPARAM>(focus_id_) && event->wParam != 11)) return false;
+        window_.dispatch(event->wParam == 11 ? "quick" : "show");
         return true;
     }
 
 private:
-    bool register_key(int id, QString key) {
-        key = key.trimmed().toUpper();
-        if (key.size() != 1 || key.front() < QChar('A') || key.front() > QChar('Z')) return false;
-        return RegisterHotKey(nullptr, id, MOD_WIN | MOD_ALT | MOD_NOREPEAT, key.front().unicode());
+    static UINT virtual_key(Qt::Key key) {
+        if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= Qt::Key_0 && key <= Qt::Key_9)) return key;
+        if (key >= Qt::Key_F1 && key <= Qt::Key_F24) return VK_F1 + (key - Qt::Key_F1);
+        switch (key) {
+            case Qt::Key_Space: return VK_SPACE;
+            case Qt::Key_Tab: return VK_TAB;
+            case Qt::Key_Return:
+            case Qt::Key_Enter: return VK_RETURN;
+            case Qt::Key_Left: return VK_LEFT;
+            case Qt::Key_Right: return VK_RIGHT;
+            case Qt::Key_Up: return VK_UP;
+            case Qt::Key_Down: return VK_DOWN;
+            case Qt::Key_Home: return VK_HOME;
+            case Qt::Key_End: return VK_END;
+            case Qt::Key_PageUp: return VK_PRIOR;
+            case Qt::Key_PageDown: return VK_NEXT;
+            case Qt::Key_Insert: return VK_INSERT;
+            case Qt::Key_Delete: return VK_DELETE;
+            case Qt::Key_Backspace: return VK_BACK;
+            default: return 0;
+        }
+    }
+
+    static bool register_key(int id, const QKeySequence& shortcut) {
+        if (!todo::valid_focus_shortcut(shortcut)) return false;
+        auto combination = shortcut[0];
+        auto modifiers = combination.keyboardModifiers();
+        UINT flags = 0;
+        if (modifiers.testFlag(Qt::ControlModifier)) flags |= MOD_CONTROL;
+        if (modifiers.testFlag(Qt::AltModifier)) flags |= MOD_ALT;
+        if (modifiers.testFlag(Qt::ShiftModifier)) flags |= MOD_SHIFT;
+        if (modifiers.testFlag(Qt::MetaModifier)) flags |= MOD_WIN;
+        auto key = virtual_key(combination.key());
+        return key && flags && RegisterHotKey(nullptr, id, flags | MOD_NOREPEAT, key);
+    }
+
+    void update_focus(const QKeySequence& shortcut) {
+        if (!todo::valid_focus_shortcut(shortcut)) throw todo::InputError("Use a modifier and a key other than Esc");
+        const int new_id = focus_id_ == 10 ? 12 : 10;
+        if (!register_key(new_id, shortcut)) throw todo::InputError("Shortcut is already assigned or unavailable");
+        QSettings settings;
+        const auto old = settings.value("focusShortcut");
+        settings.setValue("focusShortcut", shortcut.toString(QKeySequence::PortableText));
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            UnregisterHotKey(nullptr, new_id);
+            if (old.isValid()) settings.setValue("focusShortcut", old);
+            else settings.remove("focusShortcut");
+            throw todo::InputError("Could not save the focus shortcut");
+        }
+        if (focus_) UnregisterHotKey(nullptr, focus_id_);
+        focus_id_ = new_id;
+        focus_ = true;
     }
 
     todo::Window& window_;
+    int focus_id_ = 10;
     bool focus_ = false;
     bool quick_ = false;
 };

@@ -4,6 +4,7 @@
 #include "vim.hpp"
 
 #include <QDialog>
+#include <QKeySequence>
 #include <QSettings>
 #include <QWidget>
 
@@ -28,6 +29,9 @@ public:
     ~Window() override;
 
     void dispatch(const QString& command);
+#ifdef Q_OS_WIN
+    void set_windows_focus_handler(std::function<void(const QKeySequence&)> handler);
+#endif
     bool eventFilter(QObject* object, QEvent* event) override;
 
 protected:
@@ -61,6 +65,7 @@ private:
     void changed(std::string_view prefer = {});
     void start_sync(bool manual = false);
     void details();
+    void desktop_preferences();
     void settings();
     void import_file();
     void backup();
@@ -71,7 +76,11 @@ private:
     Store store_;
     TaskView view_;
     Keymap keys_;
+    CommandCompletion command_completion_;
     QSettings preferences_;
+#ifdef Q_OS_WIN
+    std::function<void(const QKeySequence&)> windows_focus_handler_;
+#endif
     QListWidget* list_ = nullptr;
     QWidget* header_ = nullptr;
     QWidget* prompt_row_ = nullptr;
@@ -100,7 +109,7 @@ private:
     bool pinned_ = false;
     bool syncing_ = false;
     bool queued_sync_ = false;
-    double opacity_ = 0.89;
+    double opacity_ = 1.0;
 };
 
 }
