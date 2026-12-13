@@ -66,7 +66,7 @@ constexpr CommandInfo desktop_commands[] = {
     {"backup", "", "Back up the SQLite database"},
     {"details", "", "Edit notes and tags for the selected task"},
     {"full", "", "Open the full-size window"},
-    {"import", "", "Import a Markdown file"},
+    {"import", "[file|text]", "Import Markdown from a file or editable text"},
     {"opacity", "0.5–1.0", "Set the opacity of the window background"},
     {"pin", "", "Toggle always on top"},
     {"prefs", "", "Open appearance and startup preferences"},
@@ -144,6 +144,14 @@ public:
     }
 
     const QKeySequence& shortcut() const { return shortcut_; }
+
+#ifdef Q_OS_WIN
+    bool capture(const QKeySequence& shortcut) {
+        if (!capturing_) return false;
+        set_shortcut(shortcut);
+        return true;
+    }
+#endif
 
     void set_shortcut(const QKeySequence& shortcut) {
         capturing_ = false;
@@ -557,10 +565,32 @@ void clear_transparent_x11_padding(QWidget* window, xcb_connection_t* connection
 }
 #endif
 
+#ifdef Q_OS_WIN
+void activate_window(HWND window) {
+    const auto foreground = GetForegroundWindow();
+    if (!foreground || foreground == window) return;
+    const auto foreground_thread = GetWindowThreadProcessId(foreground, nullptr);
+    const auto current_thread = GetCurrentThreadId();
+    // A window raised by a hotkey or tray click can be visible without receiving keyboard input.
+    if (!foreground_thread || foreground_thread == current_thread ||
+        !SendMessageTimeoutW(foreground, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 100, nullptr) ||
+        !AttachThreadInput(current_thread, foreground_thread, TRUE)) return;
+
+    BringWindowToTop(window);
+    SetActiveWindow(window);
+    SetFocus(window);
+    AttachThreadInput(current_thread, foreground_thread, FALSE);
+}
+#endif
+
 void request_window_focus(QWidget* window) {
     window->activateWindow();
     if (!window->windowHandle()) return;
     window->windowHandle()->requestActivate();
+
+#ifdef Q_OS_WIN
+    activate_window(reinterpret_cast<HWND>(window->winId()));
+#endif
 
 #if defined(UNITODO_XCB) && QT_CONFIG(xcb)
     auto* connection = x11_connection();
@@ -844,6 +874,16 @@ void Window::dispatch(const QString& command) {
 void Window::set_windows_focus_handler(std::function<void(const QKeySequence&)> handler) {
     windows_focus_handler_ = std::move(handler);
 }
+
+void Window::set_windows_shortcuts(const QKeySequence& focus, const QKeySequence& quick) {
+    windows_focus_shortcut_ = focus;
+    windows_quick_shortcut_ = quick;
+}
+
+bool Window::capture_windows_shortcut(const QKeySequence& shortcut) {
+    auto* capture = dynamic_cast<ShortcutCapture*>(QApplication::focusWidget());
+    return capture && capture->window()->parentWidget() == this && capture->capture(shortcut);
+}
 #endif
 
 void Window::set_pinned(bool pinned) {
@@ -861,6 +901,13 @@ void Window::set_pinned(bool pinned) {
     auto flags = type | Qt::FramelessWindowHint;
     if (pinned_) flags |= Qt::WindowStaysOnTopHint;
     setWindowFlags(flags);
+#ifdef Q_OS_WIN
+    if (QSystemTrayIcon::isSystemTrayAvailable()) {
+        const auto handle = reinterpret_cast<HWND>(winId());
+        const auto style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+        SetWindowLongPtrW(handle, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+    }
+#endif
     setGeometry(bounds);
     if (visible) present(this);
     update();
@@ -880,12 +927,19 @@ void Window::move_window(const QPoint& offset) {
 }
 
 void Window::present(QWidget* window) {
+#ifdef Q_OS_WIN
+    const bool apply_pin = !window->isVisible();
+#else
+    constexpr bool apply_pin = true;
+#endif
     ensure_on_screen(window);
     window->showNormal();
     window->raise();
     request_window_focus(window);
     if (window == this) {
-        if (windowFlags().testFlag(Qt::WindowStaysOnTopHint) != pinned_) set_native_pin(this, pinned_);
+        if (apply_pin && windowFlags().testFlag(Qt::WindowStaysOnTopHint) != pinned_) {
+            set_native_pin(this, pinned_);
+        }
         if (input_mode_ == Input::none) list_->setFocus();
         else input_->setFocus();
         sync_soon_->start(150);
@@ -987,11 +1041,18 @@ void Window::keyboard_help() {
         {"Enter", "Save the current title"},
         {"Esc", "Cancel and return to Normal"},
     });
+#ifdef Q_OS_WIN
+    const auto shortcut_label = [this](const QKeySequence& shortcut) {
+        if (!windows_focus_handler_) return QStringLiteral("Disabled");
+        return shortcut.isEmpty() ? QStringLiteral("Unavailable") : focus_shortcut_label(shortcut);
+    };
+#endif
     section("Window", {
-        {preferences_.value("focusShortcutHint", focus_shortcut_label(default_focus_shortcut())).toString(), "Show and focus UniTodo"},
-#ifdef _WIN32
-        {"Win+Alt+N", "Quick add"},
+#ifdef Q_OS_WIN
+        {shortcut_label(windows_focus_shortcut_), "Show and focus UniTodo"},
+        {shortcut_label(windows_quick_shortcut_), "Quick add"},
 #else
+        {preferences_.value("focusShortcutHint", focus_shortcut_label(default_focus_shortcut())).toString(), "Show and focus UniTodo"},
         {"Super+Shift+O", "Toggle always on top"},
         {"Super+Shift+A", "Quick add"},
 #endif
@@ -1363,7 +1424,11 @@ void Window::command(const Command& command) {
     else if (command.name == "details") details();
     else if (command.name == "prefs") desktop_preferences();
     else if (command.name == "settings") settings();
-    else if (command.name == "import") import_file();
+    else if (command.name == "import") {
+        if (command.argument == "text") import_markdown_text();
+        else if (command.argument.empty() || command.argument == "file") import_file();
+        else throw InputError("Use :import file or :import text");
+    }
     else if (command.name == "backup") backup();
     else if (command.name == "quit") QApplication::quit();
     else if (command.name == "opacity") {
@@ -1515,7 +1580,11 @@ void Window::desktop_preferences() {
 #ifdef Q_OS_WIN
         if (!windows_focus_handler_) throw InputError("Global shortcuts are disabled");
 #endif
+#ifdef Q_OS_WIN
+        original_shortcut = windows_focus_shortcut_.isEmpty() ? configured_focus_shortcut() : windows_focus_shortcut_;
+#else
         original_shortcut = configured_focus_shortcut();
+#endif
         focus.set_shortcut(original_shortcut);
     } catch (const std::exception& error) {
         focus.setEnabled(false);
@@ -1591,8 +1660,8 @@ void Window::desktop_preferences() {
                     windows_focus_handler_(shortcut);
 #elif defined(Q_OS_LINUX)
                     set_gnome_focus_shortcut(shortcut);
-#endif
                     preferences_.setValue("focusShortcutHint", focus_shortcut_label(shortcut));
+#endif
                 }
             } catch (...) {
                 if (autostart_changed) set_login_autostart(original_autostart);
@@ -1671,6 +1740,64 @@ void Window::import_file() {
     message(QString("Imported %1").arg(tasks.size()));
 }
 
+void Window::import_markdown_text() {
+    QDialog dialog(this);
+    dialog.setWindowTitle("Import Markdown text");
+    dialog.resize(490, 290);
+    QVBoxLayout layout(&dialog);
+    QTextEdit editor(&dialog);
+    editor.setAcceptRichText(false);
+    editor.setAccessibleName("Markdown tasks");
+    editor.setPlaceholderText("- [ ] Task\n- [x] Completed task");
+    layout.addWidget(&editor);
+
+    QLabel feedback(&dialog);
+    feedback.setTextFormat(Qt::PlainText);
+    feedback.setWordWrap(true);
+    feedback.hide();
+    layout.addWidget(&feedback);
+    auto error = [&](const QString& text) {
+        feedback.setText(text);
+        feedback.show();
+    };
+
+    TextDialogButtons buttons(QDialogButtonBox::Cancel, &dialog);
+    auto* paste = buttons.addButton("Paste", QDialogButtonBox::ActionRole);
+    auto* import = buttons.addButton("Import", QDialogButtonBox::AcceptRole);
+    auto* submit = new QShortcut(QKeySequence("Ctrl+Return"), &dialog);
+    connect(submit, &QShortcut::activated, import, &QPushButton::click);
+    layout.addWidget(&buttons);
+    connect(paste, &QPushButton::clicked, &dialog, [&] {
+        const auto text = QApplication::clipboard()->text();
+        if (text.isEmpty()) { error("The clipboard has no text"); return; }
+        editor.insertPlainText(text);
+        editor.setFocus();
+    });
+    connect(&editor, &QTextEdit::textChanged, &feedback, &QLabel::hide);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    std::string first;
+    std::size_t count = 0;
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        try {
+            auto text = u(editor.toPlainText());
+            if (text.size() > sync_body_limit) throw InputError("Markdown is too large");
+            auto drafts = parse_markdown(text);
+            if (drafts.empty()) throw InputError("Enter Markdown task checkboxes such as - [ ] Task");
+            auto tasks = store_.add(drafts);
+            count = tasks.size();
+            first = std::move(tasks.front().id);
+            dialog.accept();
+        } catch (const std::exception& issue) {
+            error(q(issue.what()));
+        }
+    });
+    editor.setFocus();
+    if (dialog.exec() == QDialog::Accepted) {
+        changed(first);
+        message(QString("Imported %1").arg(count));
+    }
+}
+
 void Window::backup() {
     auto path = QFileDialog::getSaveFileName(this, "Back up tasks", "unitodo-backup.sqlite3", "SQLite (*.sqlite3)",
                                              nullptr, QFileDialog::DontConfirmOverwrite);
@@ -1703,8 +1830,8 @@ void Window::quick_add() {
     connect(title, &QLineEdit::returnPressed, dialog, [this, title, hint, dialog] {
         try {
             auto task = store_.add({{u(title->text()), false, {}, {}}}).front();
-            changed(task.id);
             dialog->accept();
+            guarded([&] { changed(task.id); });
         } catch (const std::exception& error) {
             hint->setText(q(error.what()));
         }

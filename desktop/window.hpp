@@ -31,6 +31,8 @@ public:
     void dispatch(const QString& command);
 #ifdef Q_OS_WIN
     void set_windows_focus_handler(std::function<void(const QKeySequence&)> handler);
+    void set_windows_shortcuts(const QKeySequence& focus, const QKeySequence& quick);
+    bool capture_windows_shortcut(const QKeySequence& shortcut);
 #endif
     bool eventFilter(QObject* object, QEvent* event) override;
 
@@ -68,6 +70,7 @@ private:
     void desktop_preferences();
     void settings();
     void import_file();
+    void import_markdown_text();
     void backup();
     void copy_tasks(const std::vector<Task>& tasks);
     void guarded(const std::function<void()>& work);
@@ -80,6 +83,8 @@ private:
     QSettings preferences_;
 #ifdef Q_OS_WIN
     std::function<void(const QKeySequence&)> windows_focus_handler_;
+    QKeySequence windows_focus_shortcut_;
+    QKeySequence windows_quick_shortcut_;
 #endif
     QListWidget* list_ = nullptr;
     QWidget* header_ = nullptr;

@@ -1,0 +1,5 @@
+<resources>
+    <item name="action_move_up" type="id" />
+    <item name="action_move_down" type="id" />
+    <item name="action_delete_task" type="id" />
+</resources>

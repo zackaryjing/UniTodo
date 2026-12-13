@@ -135,10 +135,11 @@ internal class Store private constructor(context: Context) :
         queue(db, task, patch, time)
     }
 
-    private fun saveHistory(db: SQLiteDatabase, history: JSONArray) {
-        if (history.length() == 0) return
-        db.execSQL("INSERT INTO history(inverse) VALUES(?)", arrayOf(history.toString()))
+    private fun saveHistory(db: SQLiteDatabase, history: JSONArray): Long? {
+        if (history.length() == 0) return null
+        val seq = db.insertOrThrow("history", null, ContentValues().apply { put("inverse", history.toString()) })
         db.execSQL("DELETE FROM history WHERE seq <= (SELECT MAX(seq)-100 FROM history)")
+        return seq
     }
 
     private fun normalizeTitle(title: String): String {
@@ -175,14 +176,12 @@ internal class Store private constructor(context: Context) :
         }
     }
 
-    private fun mutate(taskId: String, patch: (Task, String) -> JSONObject) {
-        transaction { db ->
-            val task = find(db, taskId)?.takeUnless { it.deleted } ?: error("The selected task was removed")
-            val history = JSONArray()
-            val time = now()
-            change(db, task, patch(task, time), time, history)
-            saveHistory(db, history)
-        }
+    private fun mutate(taskId: String, patch: (Task, String) -> JSONObject): Long? = transaction { db ->
+        val task = find(db, taskId)?.takeUnless { it.deleted } ?: error("The selected task was removed")
+        val history = JSONArray()
+        val time = now()
+        change(db, task, patch(task, time), time, history)
+        saveHistory(db, history)
     }
 
     fun toggle(taskId: String) = mutate(taskId) { task, time ->
@@ -209,30 +208,44 @@ internal class Store private constructor(context: Context) :
         }
     }
 
-    fun move(taskId: String, neighbor: String) {
+    fun move(taskId: String, neighbor: String, after: Boolean) {
         if (taskId == neighbor) return
         transaction { db ->
-            val tasks = rows(db)
-            val first = tasks.indexOfFirst { it.id == taskId }
-            val second = tasks.indexOfFirst { it.id == neighbor }
-            if (first < 0 || second < 0) error("The selected task was removed")
+            val ordered = rows(db).toMutableList()
+            val start = ordered.indexOfFirst { it.id == taskId }
+            check(start >= 0) { "The selected task was removed" }
+            val task = ordered.removeAt(start)
+            val anchor = ordered.indexOfFirst { it.id == neighbor }
+            check(anchor >= 0) { "The neighboring task was removed" }
+            val destination = if (after) anchor + 1 else anchor
+            if (destination == start) return@transaction
+
             val time = now()
             val history = JSONArray()
-            if (tasks.zipWithNext().any { (a, b) -> a.position == b.position }) {
-                tasks.forEachIndexed { index, task -> change(db, task, fields("position" to STEP * (index + 1)), time, history) }
+            val lower = ordered.getOrNull(destination - 1)?.position ?: -POSITION_LIMIT
+            val upper = ordered.getOrNull(destination)?.position ?: POSITION_LIMIT
+            if (upper - lower <= 1) {
+                ordered.add(destination, task)
+                ordered.forEachIndexed { index, item ->
+                    change(db, item, fields("position" to STEP * (index + 1)), time, history)
+                }
+            } else {
+                val position = when (destination) {
+                    0 -> maxOf(lower + 1, upper - STEP)
+                    ordered.size -> minOf(upper - 1, lower + STEP)
+                    else -> lower + (upper - lower) / 2
+                }
+                change(db, task, fields("position" to position), time, history)
             }
-            val a = find(db, taskId)!!
-            val b = find(db, neighbor)!!
-            change(db, a, fields("position" to b.position), time, history)
-            change(db, b, fields("position" to a.position), time, history)
             saveHistory(db, history)
         }
     }
 
-    fun undo(): Boolean = transaction { db ->
+    fun undo(expected: Long? = null): Boolean = transaction { db ->
         val latest = db.rawQuery("SELECT seq,inverse FROM history ORDER BY seq DESC LIMIT 1", null).use {
             if (it.moveToFirst()) it.getLong(0) to JSONArray(it.getString(1)) else null
         } ?: return@transaction false
+        if (expected != null && expected != latest.first) return@transaction false
         val time = now()
         for (inverse in objects(latest.second).asReversed()) {
             val task = find(db, inverse.getString("id")) ?: continue

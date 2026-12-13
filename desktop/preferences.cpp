@@ -89,11 +89,7 @@ void set_login_autostart(bool enabled) {
 }
 
 QKeySequence default_focus_shortcut() {
-#ifdef Q_OS_WIN
-    return QKeySequence(Qt::META | Qt::ALT | Qt::Key_U);
-#else
     return QKeySequence(Qt::META | Qt::Key_J);
-#endif
 }
 
 QString focus_shortcut_label(const QKeySequence& shortcut) {

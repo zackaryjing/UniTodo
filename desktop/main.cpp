@@ -68,26 +68,38 @@ bool send_to_existing(const QString& server, const QString& command) {
 #ifdef _WIN32
 class Hotkeys : public QAbstractNativeEventFilter {
 public:
-    explicit Hotkeys(todo::Window& window) : window_(window) {
+    Hotkeys(todo::Window& window, QSystemTrayIcon& tray) : window_(window), tray_(tray) {
         QSettings settings;
         if (settings.value("globalHotkeys", true).toBool()) {
-            focus_ = register_key(focus_id_, todo::configured_focus_shortcut());
-            quick_ = register_key(11, QKeySequence::fromString("Meta+Alt+" + settings.value("quickKey", "N").toString()));
+            const auto focus = todo::configured_focus_shortcut();
+            const auto quick = QKeySequence::fromString(
+                "Meta+Alt+" + settings.value("quickKey", "N").toString(), QKeySequence::PortableText);
+            if (register_key(focus_id_, focus)) focus_ = focus;
+            else if (focus == todo::default_focus_shortcut()) {
+                const QKeySequence fallback(Qt::META | Qt::ALT | Qt::Key_U);
+                if (register_key(focus_id_, fallback)) focus_ = fallback;
+            }
+            if (register_key(quick_id_, quick)) quick_ = quick;
             window_.set_windows_focus_handler([this](const auto& shortcut) { update_focus(shortcut); });
+            update_labels();
         }
         qApp->installNativeEventFilter(this);
     }
 
     ~Hotkeys() override {
         qApp->removeNativeEventFilter(this);
-        if (focus_) UnregisterHotKey(nullptr, focus_id_);
-        if (quick_) UnregisterHotKey(nullptr, 11);
+        if (!focus_.isEmpty()) UnregisterHotKey(nullptr, focus_id_);
+        if (!quick_.isEmpty()) UnregisterHotKey(nullptr, quick_id_);
     }
 
     bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override {
         const auto* event = static_cast<MSG*>(message);
-        if (event->message != WM_HOTKEY || (event->wParam != static_cast<WPARAM>(focus_id_) && event->wParam != 11)) return false;
-        window_.dispatch(event->wParam == 11 ? "quick" : "show");
+        if (event->message != WM_HOTKEY) return false;
+        const bool quick = event->wParam == quick_id_;
+        if (!quick && event->wParam != static_cast<WPARAM>(focus_id_)) return false;
+        const auto& shortcut = quick ? quick_ : focus_;
+        if (shortcut.isEmpty()) return false;
+        if (!window_.capture_windows_shortcut(shortcut)) window_.dispatch(quick ? "quick" : "show");
         return true;
     }
 
@@ -130,6 +142,7 @@ private:
 
     void update_focus(const QKeySequence& shortcut) {
         if (!todo::valid_focus_shortcut(shortcut)) throw todo::InputError("Use a modifier and a key other than Esc");
+        if (shortcut == focus_) return;
         const int new_id = focus_id_ == 10 ? 12 : 10;
         if (!register_key(new_id, shortcut)) throw todo::InputError("Shortcut is already assigned or unavailable");
         QSettings settings;
@@ -142,15 +155,28 @@ private:
             else settings.remove("focusShortcut");
             throw todo::InputError("Could not save the focus shortcut");
         }
-        if (focus_) UnregisterHotKey(nullptr, focus_id_);
+        if (!focus_.isEmpty()) UnregisterHotKey(nullptr, focus_id_);
         focus_id_ = new_id;
-        focus_ = true;
+        focus_ = shortcut;
+        update_labels();
+    }
+
+    void update_labels() {
+        const auto label = [](const QKeySequence& shortcut) {
+            return shortcut.isEmpty() ? QStringLiteral("Unavailable") : todo::focus_shortcut_label(shortcut);
+        };
+        const auto focus = label(focus_);
+        const auto quick = label(quick_);
+        window_.set_windows_shortcuts(focus_, quick_);
+        tray_.setToolTip(QStringLiteral("UniTodo\nShow and focus: %1\nQuick add: %2").arg(focus, quick));
     }
 
     todo::Window& window_;
+    QSystemTrayIcon& tray_;
+    static constexpr int quick_id_ = 11;
     int focus_id_ = 10;
-    bool focus_ = false;
-    bool quick_ = false;
+    QKeySequence focus_;
+    QKeySequence quick_;
 };
 #endif
 
@@ -250,7 +276,7 @@ int main(int argc, char** argv) {
             tray.show();
         }
 #ifdef _WIN32
-        Hotkeys hotkeys(window);
+        Hotkeys hotkeys(window, tray);
 #endif
         window.dispatch(command);
         return application.exec();

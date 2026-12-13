@@ -5,15 +5,37 @@
     <color name="text">#ECF5F0</color>
     <color name="secondary">#A9C1B5</color>
     <color name="accent">#A0E6C5</color>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <color name="primary_action">#90E0BB</color>
+    <color name="on_primary_action">#0B2118</color>
+    <color name="swipe_complete">#285C46</color>
+    <color name="swipe_delete">#793D41</color>
+    <style name="PrimaryAction" parent="android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/primary_action</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/on_primary_action</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <style name="FilterTab" parent="android:style/Widget.Material.CompoundButton.RadioButton">
+        <item name="android:button">@null</item>
+        <item name="android:background">@drawable/filter_tab</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/filter_tab_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:layout_marginHorizontal">2dp</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="AppThemeBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/background</item>
-        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
         <item name="android:colorBackground">@color/background</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/secondary</item>
     </style>
+    <style name="AppTheme" parent="AppThemeBase" />
 </resources>

@@ -93,6 +93,10 @@ SyncResponse exchange(const Config& config, const SyncRequest& request) {
     curl_easy_setopt(client.get(), CURLOPT_ERRORBUFFER, error.data());
     if (config.url.starts_with("http://")) curl_easy_setopt(client.get(), CURLOPT_NOPROXY, "*");
     if (!config.ca.empty()) {
+#ifdef _WIN32
+        // Private CAs may omit a revocation endpoint. Schannel still rejects known revoked certificates.
+        curl_easy_setopt(client.get(), CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_REVOKE_BEST_EFFORT));
+#endif
         curl_blob ca{const_cast<char*>(config.ca.data()), config.ca.size(), CURL_BLOB_COPY};
         auto code = curl_easy_setopt(client.get(), CURLOPT_CAINFO_BLOB, &ca);
         if (code != CURLE_OK) throw InputError("This libcurl does not support custom CA certificates");

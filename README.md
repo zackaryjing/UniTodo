@@ -35,7 +35,7 @@ GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。有系统托�
 
 `Space` 是 Leader。`vag` 或 `<Space>vag` 复制全部任务。在 Visual Line 中用 `y` 或 `<Space>y` 复制选中的任务，`d` 删除，`Enter` 切换完成状态，`Esc` 退出整行选择。
 
-点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:backup` 备份，`:quit` 退出进程。
+点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:import text` 粘贴或编辑 Markdown 后导入，`:backup` 备份，`:quit` 退出进程。
 
 命令支持唯一前缀，例如 `:fil all` 或桌面端的 `:det`。完整命令优先。如果前缀匹配多个命令，会列出候选。在 `:` 模式按 `Tab` / `Shift+Tab` 循环补全命令名。桌面的 `?` 列出命令及参数，长分组可以用 `Enter` 展开或折叠。
 
@@ -68,9 +68,23 @@ ctest --test-dir build --output-on-failure
 
 用 `:prefs` 更改 GNOME 全局唤起键。也可以用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。重新安装会保留已有的快捷键和登录自启动选择。
 
-Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。执行 `scripts/build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，使用实际的安装路径。构建输出在 `build-windows/package/bin`。运行 `unitodo.exe` 后可用 `Win+Alt+U` 聚焦窗口，`Win+Alt+N` 快速添加。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。用 `unitodo.exe --background` 启动通知区域入口。全局快捷键的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `toggleKey` 与 `quickKey` 字符串值中修改。
+Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。在 Windows PowerShell 中执行 `.\scripts\build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，将路径替换为实际的安装路径。构建输出在 `build-windows/package/bin`。
 
-Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。在应用菜单中选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和新增；新增会打开完整应用，在任务列表上方显示输入框。在 OriginOS 上，请把 UniTodo 应用图标放在与小组件同一页桌面，或放入 Dock；否则从应用返回桌面时可能播放整页缩放的兜底动画。在 Android 菜单中选择 **Import Markdown text** 可输入或主动粘贴 Markdown 任务，预览并编辑后再点 **Import**。**Import Markdown file** 独立保留。Android 在前台定期触发同步，后台通过 WorkManager 调度。小组件动效和快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
+仓库位于 WSL 时，可用 `rsync` 将构建源码同步到 Windows 盘，然后调用同一个 PowerShell 脚本。输出在构建目录的 `source/build-windows/package/bin`。
+
+```sh
+./scripts/build-windows.sh /mnt/c/UniTodoBuild /mnt/c/Qt/6.8.3/msvc2022_64 /mnt/c/vcpkg
+```
+
+运行 `unitodo.exe` 后，默认用 `Win+J` 呼出并聚焦窗口，发生注册冲突时尝试 `Win+Alt+U`。用 `Win+Alt+N` 快速添加，`Ctrl+Shift+方向键` 在任务列表中移动窗口。
+
+用 `:prefs` 更改唤起键、透明度和登录自启动。Windows 默认关闭登录自启动，也可用 `unitodo.exe --background` 启动托盘。有通知区域时，主窗口显示时也只保留托盘图标。托盘提示和键位表显示实际可用的组合。快速添加的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `quickKey` 字符串值中修改。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。
+
+Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。
+
+从底部切换 **Pending**、**All** 和 **Done**，点右下角 **+ Add** 新增。点任务标题编辑或复制 Markdown，点复选框或向右滑切换完成状态，向左滑删除后可以撤销。按住右侧把手拖动任务，松手后保存排序。点顶部同步状态可以立即同步。
+
+在应用菜单选 **Add home widget**，也可以通过启动器的组件选择器添加。小组件可横向和纵向拉伸。点任务左侧的复选框标记完成，顶部按钮用于刷新和新增。新增会打开完整应用的底部输入框。在 OriginOS 上，请把 UniTodo 应用图标放在与小组件同一页桌面，或放入 Dock；否则从应用返回桌面时可能播放整页缩放的兜底动画。在 Android 菜单中选择 **Import Markdown text** 可输入或主动粘贴 Markdown 任务，预览并编辑后再点 **Import**。**Import Markdown file** 独立保留。Android 在前台定期触发同步，后台通过 WorkManager 调度。小组件动效和快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
 
 ## 同步
 

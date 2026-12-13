@@ -10,7 +10,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,18 +20,18 @@ import android.text.Editable
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.BaseAdapter
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.recyclerview.widget.RecyclerView
 import java.io.File
+import kotlin.math.roundToInt
 
 private const val IMPORT_MARKDOWN = 1
 private const val IMPORT_CONFIG = 2
@@ -43,14 +42,18 @@ internal const val EXTRA_QUICK_ADD = "dev.unitodo.EXTRA_QUICK_ADD"
 class MainActivity : Activity() {
     private val store by lazy { Store.open(this) }
     private val handler = Handler(Looper.getMainLooper())
-    private lateinit var tasks: ListView
+    private lateinit var tasks: RecyclerView
+    private lateinit var taskList: TaskList
     private lateinit var search: EditText
     private lateinit var filters: RadioGroup
     private lateinit var status: TextView
-    private var visibleTasks = emptyList<Task>()
-    private var filter = R.id.pending
+    private lateinit var empty: TextView
+    private lateinit var add: View
     private lateinit var quickAdd: View
     private lateinit var quickTitle: EditText
+    private lateinit var deleteNotice: View
+    private var pendingUndo: Long? = null
+    private val undoTimeout = Runnable { hideUndo() }
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { refresh() }
     }
@@ -61,33 +64,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private val adapter = object : BaseAdapter() {
-        override fun getCount() = visibleTasks.size
-        override fun getItem(position: Int) = visibleTasks[position]
-        override fun getItemId(position: Int) = java.util.UUID.fromString(getItem(position).id).mostSignificantBits
-        override fun hasStableIds() = true
-
-        override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-            val row = recycled ?: layoutInflater.inflate(R.layout.task, parent, false)
-            val task = getItem(position)
-            val title = row.findViewById<TextView>(R.id.title)
-            title.text = task.title
-            title.paintFlags = if (task.done) title.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG else
-                title.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-            val tags = row.findViewById<TextView>(R.id.tags)
-            tags.text = task.tags.joinToString("   ") { "#$it" }
-            tags.visibility = if (task.tags.isEmpty()) View.GONE else View.VISIBLE
-            val checkbox = row.findViewById<CheckBox>(R.id.task_check)
-            checkbox.isChecked = task.done
-            checkbox.contentDescription = if (task.done) "Mark pending ${task.title}" else "Complete ${task.title}"
-            checkbox.setOnClickListener { localChange { store.toggle(task.id) } }
-            row.findViewById<View>(R.id.task_body).setOnClickListener { edit(task) }
-            row.findViewById<View>(R.id.task_menu).setOnClickListener { taskMenu(it, task) }
-            row.findViewById<View>(R.id.task_body).setOnLongClickListener { taskMenu(it, task); true }
-            return row
-        }
-    }
-
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setContentView(R.layout.activity_main)
@@ -95,23 +71,45 @@ class MainActivity : Activity() {
         search = findViewById(R.id.search)
         filters = findViewById(R.id.filters)
         status = findViewById(R.id.status)
-        tasks.adapter = adapter
-        tasks.emptyView = findViewById(R.id.empty)
+        empty = findViewById(R.id.empty)
+        add = findViewById(R.id.add)
         quickAdd = findViewById(R.id.quick_add)
         quickTitle = findViewById(R.id.quick_title)
+        deleteNotice = findViewById(R.id.delete_notice)
+        taskList = TaskList(
+            tasks,
+            edit = ::edit,
+            toggle = { task -> localChange { store.toggle(task.id) } },
+            delete = ::deleteTask,
+            move = { task, neighbor, after -> localChange { store.move(task.id, neighbor.id, after) } },
+            refresh = ::refresh
+        )
+        findViewById<View>(R.id.undo_delete).setOnClickListener {
+            val expected = pendingUndo ?: return@setOnClickListener
+            localChange { if (!store.undo(expected)) toast("This deletion is no longer the latest change") }
+        }
         findViewById<View>(R.id.quick_cancel).setOnClickListener { hideQuickAdd() }
         findViewById<View>(R.id.quick_save).setOnClickListener { saveQuickAdd() }
         quickTitle.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_DONE) { saveQuickAdd(); true } else false
         }
-        findViewById<View>(R.id.add).setOnClickListener { showQuickAdd() }
+        add.setOnClickListener { showQuickAdd() }
         findViewById<View>(R.id.menu).setOnClickListener(::mainMenu)
-        filters.setOnCheckedChangeListener { _, button -> filter = button; refresh() }
+        filters.setOnCheckedChangeListener { _, _ ->
+            refresh()
+            tasks.scrollToPosition(0)
+        }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) { refresh() }
             override fun afterTextChanged(text: Editable?) = Unit
         })
+        search.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
+            search.clearFocus()
+            true
+        }
         if (state == null) handleQuickAddIntent(intent)
         else if (state.getBoolean(QUICK_ADD_VISIBLE, false)) showQuickAdd()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -150,10 +148,12 @@ class MainActivity : Activity() {
 
     private fun showQuickAdd() {
         quickAdd.visibility = View.VISIBLE
+        updateComposer()
         quickTitle.error = null
         quickTitle.requestFocus()
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        setKeyboardState(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         quickTitle.post {
+            if (!quickTitle.hasFocus()) return@post
             getSystemService(InputMethodManager::class.java)
                 .showSoftInput(quickTitle, InputMethodManager.SHOW_IMPLICIT)
         }
@@ -165,7 +165,20 @@ class MainActivity : Activity() {
         quickTitle.clearFocus()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(quickTitle.windowToken, 0)
         quickAdd.visibility = View.GONE
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED)
+        updateComposer()
+        setKeyboardState(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED)
+    }
+
+    private fun setKeyboardState(state: Int) {
+        val adjustment = window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE.inv()
+        window.setSoftInputMode(adjustment or state)
+    }
+
+    private fun updateComposer() {
+        val editing = quickAdd.visibility == View.VISIBLE
+        add.visibility = if (editing) View.GONE else View.VISIBLE
+        val bottom = ((if (editing) 8 else 76) * resources.displayMetrics.density).roundToInt()
+        tasks.setPadding(tasks.paddingLeft, tasks.paddingTop, tasks.paddingRight, bottom)
     }
 
     private fun saveQuickAdd() {
@@ -176,8 +189,12 @@ class MainActivity : Activity() {
         }
         try {
             store.add(listOf(Draft(title)))
+            hideUndo()
             hideQuickAdd()
+            if (filters.checkedRadioButtonId == R.id.done) filters.check(R.id.pending)
+            if (search.text.isNotEmpty()) search.text.clear()
             refresh()
+            tasks.adapter?.itemCount?.let { count -> if (count > 0) tasks.scrollToPosition(count - 1) }
             TodoWidget.updateAll(this)
             SyncWorker.request(this)
         } catch (error: Exception) {
@@ -202,10 +219,16 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacks(undoTimeout)
+        super.onDestroy()
+    }
+
     private fun refresh() {
+        if (taskList.isDragging) return
+        val filter = filters.checkedRadioButtonId
         val needle = search.text.toString().trim()
-        val all = store.list()
-        visibleTasks = all.filter { task ->
+        val visible = store.list().filter { task ->
             val stateMatches = filter == R.id.all || task.done == (filter == R.id.done)
             stateMatches && when {
                 needle.startsWith("#") -> task.tags.any { it.equals(needle.drop(1), true) }
@@ -214,8 +237,9 @@ class MainActivity : Activity() {
                     task.tags.any { it.contains(needle, true) }
             }
         }
-        adapter.notifyDataSetChanged()
-        findViewById<TextView>(R.id.empty).text = if (needle.isEmpty()) "No tasks here" else "No matching tasks"
+        taskList.submit(visible)
+        empty.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
+        empty.text = if (needle.isEmpty()) "No tasks here" else "No matching tasks"
         val info = store.status()
         val configured = !runCatching { Config.load(this).url }.getOrNull().isNullOrEmpty()
         val issue = getSharedPreferences("sync_status", MODE_PRIVATE).getString("error", null)
@@ -226,7 +250,8 @@ class MainActivity : Activity() {
             info.syncedAt.isNotEmpty() -> "Synced ${syncedTime(info.syncedAt)}"
             else -> "Ready to sync"
         }
-        status.text = "${all.count { !it.done }} pending   ·   $sync"
+        status.text = sync
+        status.contentDescription = "Sync status. $sync"
         status.setOnClickListener { if (configured) toast(issue ?: "Sync requested"); SyncWorker.request(this) }
     }
 
@@ -234,13 +259,31 @@ class MainActivity : Activity() {
 
     private fun localChange(work: () -> Unit) {
         try {
+            hideUndo()
             work()
             refresh()
             TodoWidget.updateAll(this)
             SyncWorker.request(this)
         } catch (error: Exception) {
             toast(error.message ?: "Could not save task")
+            runCatching { refresh() }
         }
+    }
+
+    private fun deleteTask(task: Task) = localChange {
+        val seq = store.delete(task.id) ?: return@localChange
+        pendingUndo = seq
+        deleteNotice.visibility = View.VISIBLE
+        val timeout = getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(
+            6000, AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS
+        )
+        handler.postDelayed(undoTimeout, timeout.toLong())
+    }
+
+    private fun hideUndo() {
+        handler.removeCallbacks(undoTimeout)
+        pendingUndo = null
+        deleteNotice.visibility = View.GONE
     }
 
     private fun copy(rows: List<Task>) {
@@ -280,22 +323,6 @@ class MainActivity : Activity() {
             "Import sync settings" to { openFile(IMPORT_CONFIG) }
         )
         menu(anchor, *actions)
-    }
-
-    private fun taskMenu(anchor: View, task: Task) {
-        val index = visibleTasks.indexOfFirst { it.id == task.id }
-        val actions = mutableListOf<Pair<String, () -> Unit>>(
-            "Edit" to { edit(task) },
-            "Copy Markdown" to { copy(listOf(task)) }
-        )
-        if (index > 0) actions.add("Move up" to {
-            visibleTasks.getOrNull(index - 1)?.let { neighbor -> localChange { store.move(task.id, neighbor.id) } }
-        })
-        if (index >= 0 && index < visibleTasks.lastIndex) actions.add("Move down" to {
-            visibleTasks.getOrNull(index + 1)?.let { neighbor -> localChange { store.move(task.id, neighbor.id) } }
-        })
-        actions.add("Delete" to { localChange { store.delete(task.id) } })
-        menu(anchor, *actions.toTypedArray())
     }
 
     private fun form(): LinearLayout = LinearLayout(this).apply {
@@ -364,7 +391,9 @@ class MainActivity : Activity() {
         val note = field(form, "Note", task.note, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
         val tags = field(form, "Comma-separated tags", task.tags.joinToString(", "))
         val dialog = AlertDialog.Builder(this).setTitle("Task details").setView(form)
+            .setNeutralButton("Copy Markdown", null)
             .setNegativeButton("Cancel", null).setPositiveButton("Save", null).show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { copy(listOf(task)) }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             try {
                 store.edit(task, title.text.toString(), note.text.toString(), tags.text.toString())
