@@ -14,6 +14,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QHideEvent;
+class QMouseEvent;
 class QMoveEvent;
 class QResizeEvent;
 class QShowEvent;
@@ -44,6 +45,9 @@ protected:
     void hideEvent(QHideEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     enum class Input { none, add, below, above, edit, search, command };
@@ -56,6 +60,8 @@ private:
     void set_pinned(bool pinned);
     void show_full();
     void move_window(const QPoint& offset);
+    void resize_window(const QPoint& offset);
+    Qt::Edges edges_at(const QPoint& position) const;
     void present(QWidget* window);
     void keyboard_help();
     void quick_add();

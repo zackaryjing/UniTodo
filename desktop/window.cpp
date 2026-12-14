@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -16,7 +17,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -26,7 +26,6 @@
 #include <QSignalBlocker>
 #include <QMouseEvent>
 #include <QFrame>
-#include <QSizeGrip>
 #include <QSlider>
 #include <QStyledItemDelegate>
 #include <QSystemTrayIcon>
@@ -44,6 +43,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <utility>
 
 #if defined(UNITODO_XCB) && QT_CONFIG(xcb)
 #include <QtGui/qguiapplication_platform.h>
@@ -62,6 +62,7 @@ namespace {
 constexpr int completion_role = Qt::UserRole + 1;
 constexpr int tags_role = Qt::UserRole + 2;
 constexpr int range_role = Qt::UserRole + 3;
+constexpr int window_step = 24;
 constexpr CommandInfo desktop_commands[] = {
     {"backup", "", "Back up the SQLite database"},
     {"details", "", "Edit notes and tags for the selected task"},
@@ -76,30 +77,62 @@ constexpr CommandInfo desktop_commands[] = {
 
 const QString window_style = QStringLiteral(R"css(
     QWidget { color: #e3ece8; }
-    QLabel#brand { font-size: 20px; font-weight: 650; color: #ebf5ef; }
+    QDialog { background: #17211e; }
+    QDialog#card { background: transparent; }
+    QLabel#cardTitle { font-size: 16px; font-weight: 600; color: #ebf5ef; }
     QLabel#summary { color: #a4b6b0; }
     QLabel#mode { color: #8be0ba; }
-    QLabel#status { color: #abbbb4; }
+    QLabel#status { color: #abbbb4; font-size: 10pt; }
+    QLabel#chip {
+        color: #adf3d2; background: rgba(38, 62, 53, 170);
+        border-radius: 5px; padding: 1px 7px; font-size: 10pt;
+    }
     QLabel#empty { color: #92a49d; }
-    QDialog { background: #182220; }
     QToolButton, QPushButton {
         color: #dfede6; background: rgba(55, 74, 67, 105);
         padding: 6px 10px; border: 1px solid transparent; border-radius: 6px;
     }
     QToolButton:hover, QPushButton:hover { background: #31433d; }
+    QPushButton:focus { border-color: #8be0ba; }
     QToolButton:checked { color: #adf3d2; background: #263e35; }
-    QToolButton#add, QPushButton#primary { color: #0b2118; background: #90e0bb; font-weight: 600; }
-    QToolButton#add:hover, QPushButton#primary:hover { background: #b1f0d3; }
+    QFrame#segments {
+        background: rgba(236, 245, 240, 8);
+        border: 1px solid rgba(132, 175, 157, 46);
+        border-radius: 7px;
+    }
+    QFrame#segments QToolButton {
+        background: transparent; border: 0; border-radius: 5px;
+        padding: 1px 7px; color: #a4b6b0;
+    }
+    QFrame#segments QToolButton:hover { color: #e3ece8; background: rgba(50, 65, 59, 150); }
+    QFrame#segments QToolButton:checked { color: #adf3d2; background: #263e35; }
+    QToolButton#addIcon {
+        background: transparent; padding: 0; border-radius: 5px;
+        color: #90e0bb; font-size: 17px;
+    }
+    QToolButton#addIcon:hover { background: #31433d; }
     QToolButton#chrome {
-        background: transparent; padding: 4px 8px; font-size: 15px;
+        background: transparent; padding: 0; border-radius: 5px;
     }
     QToolButton#chrome:hover { background: #32413b; }
     QToolButton#chrome:checked { color: #adf3d2; background: #263e35; }
+    QToolButton#help {
+        background: transparent; padding: 0; border-radius: 10px;
+        color: #a4b6b0; font-size: 11px;
+    }
+    QToolButton#help:hover { color: #e3ece8; background: #32413b; }
     QLineEdit, QTextEdit {
         color: #eef7f2; background: #182924; selection-background-color: #4e7867;
         border: 1px solid #48685a; border-radius: 6px; padding: 7px 9px;
     }
+    QLineEdit:focus, QTextEdit:focus { border-color: #8be0ba; }
     QListWidget { background: transparent; border: 0; outline: 0; padding: 0; }
+    QSlider::groove:horizontal { background: #48685a; height: 4px; border-radius: 2px; }
+    QSlider::sub-page:horizontal { background: #8be0ba; border-radius: 2px; }
+    QSlider::handle:horizontal {
+        background: #a4b6b0; width: 12px; margin: -4px 0; border-radius: 5px;
+    }
+    QSlider::handle:horizontal:focus { background: #adf3d2; }
     QScrollBar:vertical { background: transparent; width: 7px; margin: 0; }
     QScrollBar::handle:vertical { background: #536961; border-radius: 3px; min-height: 25px; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -215,6 +248,13 @@ QIcon toolbar_icon(const QColor& color, const std::function<void(QPainter&)>& dr
     return icon;
 }
 
+QIcon close_icon() {
+    return toolbar_icon(QColor("#dfede6"), [](QPainter& painter) {
+        painter.drawLine(QPointF(5, 5), QPointF(13, 13));
+        painter.drawLine(QPointF(13, 5), QPointF(5, 13));
+    });
+}
+
 QIcon pin_icon() {
     return toolbar_icon(QColor("#dfede6"), [](QPainter& painter) {
         painter.translate(9, 9);
@@ -271,13 +311,6 @@ const QIcon& sync_icon(SyncIndicator state) {
         case SyncIndicator::failed: return failed;
         default: return idle;
     }
-}
-
-QFrame* rule(QWidget* parent) {
-    auto* line = new QFrame(parent);
-    line->setFixedHeight(1);
-    line->setStyleSheet("background: rgba(132, 175, 157, 58);");
-    return line;
 }
 
 class TaskDelegate : public QStyledItemDelegate {
@@ -535,6 +568,151 @@ void ensure_on_screen(QWidget* window, bool center = false) {
     }
 }
 
+constexpr int resize_border = 6;
+
+Qt::Edges window_edges(const QPoint& position, const QSize& size) {
+    Qt::Edges edges;
+    if (position.x() <= resize_border) edges |= Qt::LeftEdge;
+    else if (position.x() >= size.width() - resize_border - 1) edges |= Qt::RightEdge;
+    if (position.y() <= resize_border) edges |= Qt::TopEdge;
+    else if (position.y() >= size.height() - resize_border - 1) edges |= Qt::BottomEdge;
+    return edges;
+}
+
+Qt::CursorShape resize_cursor(Qt::Edges edges) {
+    const bool left = edges.testFlag(Qt::LeftEdge);
+    const bool right = edges.testFlag(Qt::RightEdge);
+    const bool top = edges.testFlag(Qt::TopEdge);
+    const bool bottom = edges.testFlag(Qt::BottomEdge);
+    if ((left && top) || (right && bottom)) return Qt::SizeFDiagCursor;
+    if ((right && top) || (left && bottom)) return Qt::SizeBDiagCursor;
+    if (left || right) return Qt::SizeHorCursor;
+    return Qt::SizeVerCursor;
+}
+
+void paint_window_frame(QWidget* window, double opacity = 1.0) {
+    QPainter painter(window);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto background = QColor("#17211e");
+    background.setAlphaF(opacity);
+    painter.setBrush(background);
+    painter.setPen(QPen(QColor(129, 172, 153, 128), 1));
+    painter.drawRoundedRect(QRectF(window->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+}
+
+class CardDialog : public QDialog {
+public:
+    explicit CardDialog(const QString& title, QWidget* parent = nullptr,
+                        Qt::WindowFlags flags = Qt::Dialog) : QDialog(parent) {
+        setWindowFlags(flags | Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setObjectName("card");
+        setStyleSheet(window_style);
+        setWindowTitle(title);
+        setAccessibleName(title);
+        auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(16, 13, 16, 14);
+        outer->setSpacing(9);
+        auto* heading = new QLabel(title, this);
+        heading->setObjectName("cardTitle");
+        outer->addWidget(heading);
+        body_ = new QVBoxLayout;
+        body_->setSpacing(9);
+        outer->addLayout(body_, 1);
+    }
+
+    QVBoxLayout* body() const { return body_; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        paint_window_frame(this);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && windowHandle() &&
+            windowHandle()->startSystemMove()) {
+            event->accept();
+            return;
+        }
+        QDialog::mousePressEvent(event);
+    }
+
+    void showEvent(QShowEvent* event) override {
+        if (!drag_ready_) {
+            drag_ready_ = true;
+            for (auto* label : findChildren<QLabel*>()) label->installEventFilter(this);
+        }
+        QDialog::showEvent(event);
+    }
+
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton && windowHandle()) {
+                return windowHandle()->startSystemMove();
+            }
+        }
+        return QDialog::eventFilter(object, event);
+    }
+
+private:
+    QVBoxLayout* body_ = nullptr;
+    bool drag_ready_ = false;
+};
+
+class AltWindowDrag : public QObject {
+public:
+    explicit AltWindowDrag(Window* window) : QObject(window) {
+        qApp->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject* object, QEvent* event) override {
+        const auto type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick &&
+            type != QEvent::MouseButtonRelease) return false;
+        auto* widget = qobject_cast<QWidget*>(object);
+        if (!widget) return false;
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() != Qt::LeftButton) return false;
+        if (type == QEvent::MouseButtonRelease) return std::exchange(dragging_, false);
+        dragging_ = false;
+        auto* window = widget->window();
+        if (mouse->modifiers() != Qt::AltModifier ||
+            (window != parent() && !dynamic_cast<CardDialog*>(window))) return false;
+        dragging_ = true;
+        if (auto* surface = window->windowHandle()) surface->startSystemMove();
+        return true;
+    }
+
+private:
+    bool dragging_ = false;
+};
+
+void center_dialog(QDialog& dialog, QWidget* parent, bool resize = false) {
+    if (resize) dialog.adjustSize();
+    if (parent && parent->isVisible()) {
+        auto frame = dialog.frameGeometry();
+        frame.moveCenter(parent->frameGeometry().center());
+        dialog.move(frame.topLeft());
+    }
+    ensure_on_screen(&dialog, !parent || !parent->isVisible());
+}
+
+void show_notice(QWidget* parent, const QString& title, const QString& text) {
+    CardDialog dialog(title, parent);
+    auto* message = new QLabel(text, &dialog);
+    message->setTextFormat(Qt::PlainText);
+    message->setWordWrap(true);
+    message->setMaximumWidth(420);
+    dialog.body()->addWidget(message);
+    auto* buttons = new TextDialogButtons(QDialogButtonBox::Ok, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    dialog.body()->addWidget(buttons);
+    center_dialog(dialog, parent, true);
+    dialog.exec();
+}
+
 #if defined(UNITODO_XCB) && QT_CONFIG(xcb)
 xcb_connection_t* x11_connection() {
     if (QGuiApplication::platformName() != QStringLiteral("xcb")) return nullptr;
@@ -680,61 +858,76 @@ Window::Window(std::filesystem::path directory)
     setWindowTitle("UniTodo");
     setMinimumSize(340, 250);
     setAttribute(Qt::WA_TranslucentBackground);
+    setMouseTracking(true);
     setStyleSheet(window_style);
+    new AltWindowDrag(this);
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(17, 13, 17, 10);
-    layout->setSpacing(9);
+    layout->setContentsMargins(10, 10, 10, 8);
+    layout->setSpacing(6);
+
     header_ = new QWidget(this);
     header_->installEventFilter(this);
-    auto* header = new QHBoxLayout(header_);
-    header->setContentsMargins(2, 0, 0, 0);
-    auto* brand = new QLabel("UniTodo", header_);
-    brand->setObjectName("brand");
-    brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    header_->setFixedHeight(24);
+    auto* toolbar = new QHBoxLayout(header_);
+    toolbar->setContentsMargins(0, 0, 0, 0);
+    toolbar->setSpacing(5);
+
+    auto* segments = new QFrame(header_);
+    segments->setObjectName("segments");
+    segments->setFixedHeight(24);
+    auto* choices = new QHBoxLayout(segments);
+    choices->setContentsMargins(1, 1, 1, 1);
+    choices->setSpacing(0);
+    pending_ = button("Pending", "Pending tasks", segments);
+    all_ = button("All", "All tasks", segments);
+    completed_ = button("Done", "Completed tasks", segments);
+    auto filter_font = pending_->font();
+    filter_font.setPointSizeF(10);
+    int filter_width = 0;
+    for (auto* control : {pending_, all_, completed_}) {
+        control->setCheckable(true);
+        control->setFont(filter_font);
+        control->setFixedHeight(20);
+        filter_width = std::max(filter_width, QFontMetrics(filter_font).horizontalAdvance(control->text()));
+    }
+    for (auto* control : {pending_, all_, completed_}) control->setFixedWidth(filter_width + 14);
+    choices->addWidget(pending_);
+    choices->addWidget(all_);
+    choices->addWidget(completed_);
+    connect(pending_, &QToolButton::clicked, this, [this] { select_filter(Filter::pending); });
+    connect(all_, &QToolButton::clicked, this, [this] { select_filter(Filter::all); });
+    connect(completed_, &QToolButton::clicked, this, [this] { select_filter(Filter::completed); });
+
+    auto* add = button("+", "New task (a / o / O)", header_);
+    add->setObjectName("addIcon");
+    add->setFixedSize(24, 24);
+    add->setAccessibleName("New task");
     sync_button_ = button({}, "Sync now (R)", header_);
     sync_button_->setObjectName("chrome");
-    sync_button_->setIconSize({toolbar_icon_size, toolbar_icon_size});
+    sync_button_->setIconSize({16, 16});
+    sync_button_->setFixedSize(24, 24);
     sync_button_->setAccessibleName("Sync now (R)");
     pin_button_ = button({}, "Toggle always on top (Ctrl+Shift+P)", header_);
     pin_button_->setObjectName("chrome");
     pin_button_->setIcon(pin_icon());
-    pin_button_->setIconSize({toolbar_icon_size, toolbar_icon_size});
+    pin_button_->setIconSize({16, 16});
+    pin_button_->setFixedSize(24, 24);
     pin_button_->setCheckable(true);
     pin_button_->setAccessibleName("Always on top");
-    auto* hide_button = button("×", "Hide window (:q)", header_);
+    auto* hide_button = button({}, "Hide window (:q)", header_);
     hide_button->setObjectName("chrome");
-    header->addWidget(brand);
-    header->addStretch();
-    header->addWidget(sync_button_);
-    header->addWidget(pin_button_);
-    header->addWidget(hide_button);
+    hide_button->setIcon(close_icon());
+    hide_button->setIconSize({16, 16});
+    hide_button->setFixedSize(24, 24);
+    hide_button->setAccessibleName("Hide window");
+    toolbar->addWidget(segments);
+    toolbar->addWidget(add);
+    toolbar->addStretch();
+    toolbar->addWidget(sync_button_);
+    toolbar->addWidget(pin_button_);
+    toolbar->addWidget(hide_button);
     layout->addWidget(header_);
-
-    auto* filters = new QHBoxLayout;
-    filters->setSpacing(5);
-    pending_ = button("Pending", "Pending tasks", this);
-    all_ = button("All", "All tasks", this);
-    completed_ = button("Done", "Completed tasks", this);
-    for (auto* control : {pending_, all_, completed_}) control->setCheckable(true);
-    connect(pending_, &QToolButton::clicked, this, [this] { select_filter(Filter::pending); });
-    connect(all_, &QToolButton::clicked, this, [this] { select_filter(Filter::all); });
-    connect(completed_, &QToolButton::clicked, this, [this] { select_filter(Filter::completed); });
-    auto* add = button("+ Add", "New task (a / o / O)", this);
-    add->setObjectName("add");
-    filters->addWidget(pending_);
-    filters->addWidget(all_);
-    filters->addWidget(completed_);
-    filters->addStretch();
-    filters->addWidget(add);
-    layout->addLayout(filters);
-
-    search_status_ = new QLabel(this);
-    search_status_->setTextFormat(Qt::PlainText);
-    search_status_->setObjectName("summary");
-    search_status_->hide();
-    layout->addWidget(search_status_);
-    layout->addWidget(rule(this));
 
     list_ = new QListWidget(this);
     list_->setAccessibleName("Tasks");
@@ -747,37 +940,56 @@ Window::Window(std::filesystem::path directory)
     list_->viewport()->installEventFilter(this);
     layout->addWidget(list_, 1);
 
-    prompt_row_ = new QWidget(this);
-    auto* composer = new QHBoxLayout(prompt_row_);
-    composer->setContentsMargins(0, 0, 0, 0);
-    prompt_label_ = new QLabel(prompt_row_);
-    input_ = new QLineEdit(prompt_row_);
-    input_->installEventFilter(this);
-    auto* enter = button("↵", "Save or confirm (Enter)", prompt_row_);
-    composer->addWidget(prompt_label_);
-    composer->addWidget(input_, 1);
-    composer->addWidget(enter);
-    prompt_row_->hide();
-    layout->addWidget(prompt_row_);
-    layout->addWidget(rule(this));
-
-    auto* footer = new QHBoxLayout;
-    footer->setSpacing(6);
     mode_ = new QLabel(this);
     mode_->setObjectName("mode");
     auto mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     mono.setPointSize(9);
     mode_->setFont(mono);
+    mode_->installEventFilter(this);
+
+    search_status_ = new QLabel(this);
+    search_status_->setObjectName("chip");
+    search_status_->setTextFormat(Qt::PlainText);
+    search_status_->hide();
+    search_status_->installEventFilter(this);
+
     status_ = new QLabel(this);
     status_->setObjectName("status");
     status_->setTextFormat(Qt::PlainText);
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    status_->installEventFilter(this);
+
+    prompt_row_ = new QWidget(this);
+    prompt_row_->installEventFilter(this);
+    auto* composer = new QHBoxLayout(prompt_row_);
+    composer->setContentsMargins(0, 0, 0, 0);
+    composer->setSpacing(6);
+    prompt_label_ = new QLabel(prompt_row_);
+    prompt_label_->installEventFilter(this);
+    input_ = new QLineEdit(prompt_row_);
+    input_->setFixedHeight(39);
+    input_->installEventFilter(this);
+    auto* enter = button("↵", "Save or confirm (Enter)", prompt_row_);
+    enter->setAccessibleName("Save or confirm");
+    composer->addWidget(prompt_label_);
+    composer->addWidget(input_, 1);
+    composer->addWidget(enter);
+    prompt_row_->hide();
+    layout->addWidget(prompt_row_);
+
     auto* help = button("?", "Keyboard shortcuts and commands (?)", this);
+    help->setObjectName("help");
+    help->setFixedSize(20, 20);
+    help->setAccessibleName("Keyboard shortcuts");
+
+    auto* footer = new QHBoxLayout;
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setSpacing(7);
     footer->addWidget(mode_);
+    footer->addWidget(search_status_);
     footer->addWidget(status_, 1);
     footer->addWidget(help);
-    footer->addWidget(new QSizeGrip(this), 0, Qt::AlignBottom);
     layout->addLayout(footer);
 
     connect(list_, &QListWidget::currentRowChanged, this, [this](int index) {
@@ -799,15 +1011,18 @@ Window::Window(std::filesystem::path directory)
     auto* pin_shortcut = new QShortcut(QKeySequence("Ctrl+Shift+P"), this);
     pin_shortcut->setAutoRepeat(false);
     connect(pin_shortcut, &QShortcut::activated, this, [this] { set_pinned(!pinned_); });
-    constexpr int step = 24;
-    const std::pair<Qt::Key, QPoint> moves[] = {
-        {Qt::Key_Left, {-step, 0}}, {Qt::Key_Right, {step, 0}},
-        {Qt::Key_Up, {0, -step}}, {Qt::Key_Down, {0, step}},
+    const std::pair<Qt::Key, QPoint> directions[] = {
+        {Qt::Key_Left, {-window_step, 0}}, {Qt::Key_Right, {window_step, 0}},
+        {Qt::Key_Up, {0, -window_step}}, {Qt::Key_Down, {0, window_step}},
     };
-    for (const auto& [key, offset] : moves) {
-        auto* shortcut = new QShortcut(QKeySequence(QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, key)), list_);
+    auto bind_direction = [this](Qt::KeyboardModifiers modifiers, Qt::Key key, auto handler) {
+        auto* shortcut = new QShortcut(QKeySequence(QKeyCombination(modifiers, key)), list_);
         shortcut->setContext(Qt::WidgetShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, offset] { move_window(offset); });
+        connect(shortcut, &QShortcut::activated, this, handler);
+    };
+    for (const auto& [key, offset] : directions) {
+        bind_direction(Qt::ControlModifier | Qt::ShiftModifier, key, [this, offset] { move_window(offset); });
+        bind_direction(Qt::ControlModifier, key, [this, offset] { resize_window(offset); });
     }
 
     sync_soon_ = new QTimer(this);
@@ -926,6 +1141,55 @@ void Window::move_window(const QPoint& offset) {
     }
 }
 
+void Window::resize_window(const QPoint& offset) {
+    if (isMaximized() || isFullScreen() || !screen()) return;
+    const auto bounds = geometry();
+    const auto area = screen()->availableGeometry();
+    const auto minimum = minimumSize().expandedTo(minimumSizeHint());
+    const auto maximum = maximumSize().boundedTo({area.right() - bounds.left() + 1,
+                                                  area.bottom() - bounds.top() + 1});
+    const auto adjusted = [](int size, int change, int min_size, int max_size) {
+        return size + std::clamp(change, std::min(0, min_size - size), std::max(0, max_size - size));
+    };
+    const QSize next(adjusted(width(), offset.x(), minimum.width(), maximum.width()),
+                     adjusted(height(), offset.y(), minimum.height(), maximum.height()));
+    if (next != size()) resize(next);
+}
+
+Qt::Edges Window::edges_at(const QPoint& position) const {
+    return window_edges(position, size());
+}
+
+void Window::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && !isMaximized() && !isFullScreen()) {
+        const auto edges = edges_at(event->position().toPoint());
+        if (edges) {
+            if (windowHandle()) windowHandle()->startSystemResize(edges);
+            event->accept();
+            return;
+        }
+        if (windowHandle() && windowHandle()->startSystemMove()) {
+            event->accept();
+            return;
+        }
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void Window::mouseMoveEvent(QMouseEvent* event) {
+    if (!(event->buttons() & Qt::LeftButton)) {
+        const auto edges = edges_at(event->position().toPoint());
+        if (edges) setCursor(resize_cursor(edges));
+        else unsetCursor();
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void Window::leaveEvent(QEvent* event) {
+    unsetCursor();
+    QWidget::leaveEvent(event);
+}
+
 void Window::present(QWidget* window) {
 #ifdef Q_OS_WIN
     const bool apply_pin = !window->isVisible();
@@ -947,26 +1211,27 @@ void Window::present(QWidget* window) {
 }
 
 void Window::keyboard_help() {
-    QDialog dialog(this);
-    dialog.setWindowTitle("UniTodo Keyboard Shortcuts");
-    dialog.resize(570, 570);
-    QVBoxLayout layout(&dialog);
+    CardDialog dialog("Keyboard shortcuts", this);
+    dialog.resize(570, 560);
+    auto* layout = dialog.body();
     QLineEdit search(&dialog);
     search.setAccessibleName("Search keyboard shortcuts");
     QLabel status("j/k Move   gg/G First/last   / Search   Enter Open", &dialog);
+    status.setObjectName("status");
     status.setTextFormat(Qt::PlainText);
     status.setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     ShortcutTable table(search, status, &dialog);
     table.setHeaderLabels({"Keys", "Action"});
-    table.setColumnWidth(0, 230);
+    table.setColumnWidth(0, 200);
     table.setUniformRowHeights(true);
     table.setExpandsOnDoubleClick(false);
     table.setAlternatingRowColors(true);
     table.setStyleSheet("QTreeWidget { background: #17211e; alternate-background-color: #1e2b26; }"
+                        "QTreeWidget::item:selected { background: #325548; color: #eff6f2; }"
                         "QHeaderView::section { background: #263e35; padding: 6px; border: 0; }");
-    layout.addWidget(&table);
-    layout.addWidget(&search);
-    layout.addWidget(&status);
+    layout->addWidget(&table, 1);
+    layout->addWidget(&search);
+    layout->addWidget(&status);
 
     auto heading_for = [&](const QString& name) {
         auto* heading = new QTreeWidgetItem(&table, {name});
@@ -1058,12 +1323,15 @@ void Window::keyboard_help() {
 #endif
         {"Ctrl+Shift+P", "Toggle always on top inside UniTodo"},
         {"Ctrl+Shift+arrow", "Move the window from the task list"},
+        {"Ctrl+←/→   Ctrl+↑/↓", "Resize the right or bottom edge"},
+        {"Alt+left drag", "Drag from anywhere in the window"},
     });
     TextDialogButtons buttons(QDialogButtonBox::Close, &dialog);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout.addWidget(&buttons);
+    layout->addWidget(&buttons);
     table.setCurrentItem(table.topLevelItem(0));
     table.setFocus();
+    center_dialog(dialog, this);
     auto result = dialog.exec();
     if (input_mode_ == Input::none) list_->setFocus();
     else input_->setFocus();
@@ -1076,13 +1344,7 @@ void Window::keyboard_help() {
 }
 
 void Window::paintEvent(QPaintEvent*) {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    auto body = QColor("#17211e");
-    body.setAlphaF(opacity_);
-    painter.setBrush(body);
-    painter.setPen(QPen(QColor(129, 172, 153, 128)));
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+    paint_window_frame(this, opacity_);
 }
 
 void Window::changeEvent(QEvent* event) {
@@ -1126,9 +1388,19 @@ void Window::resizeEvent(QResizeEvent* event) {
 }
 
 bool Window::eventFilter(QObject* object, QEvent* event) {
-    if (object == header_ && event->type() == QEvent::MouseButtonPress) {
+    if (event->type() == QEvent::MouseButtonPress) {
         auto* mouse = static_cast<QMouseEvent*>(event);
-        if (mouse->button() == Qt::LeftButton && windowHandle()) return windowHandle()->startSystemMove();
+        if (mouse->button() == Qt::LeftButton && windowHandle()) {
+            const bool chrome = object == header_ || object == mode_ || object == status_ ||
+                object == search_status_ || object == prompt_label_ || object == prompt_row_;
+            if (chrome) return windowHandle()->startSystemMove();
+            if (list_ && object == list_->viewport()) {
+                auto* item = list_->itemAt(mouse->position().toPoint());
+                if (!item || !item->data(completion_role).isValid()) {
+                    return windowHandle()->startSystemMove();
+                }
+            }
+        }
     }
     if (list_ && object == list_->viewport() && event->type() == QEvent::MouseButtonRelease) {
         auto* mouse = static_cast<QMouseEvent*>(event);
@@ -1492,10 +1764,12 @@ void Window::copy_tasks(const std::vector<Task>& tasks) {
 void Window::details() {
     if (!view_.current()) return;
     auto task = *view_.current();
-    QDialog dialog(this);
-    dialog.setWindowTitle("Task details");
-    dialog.resize(420, 280);
-    QFormLayout form(&dialog);
+    CardDialog dialog("Task details", this);
+    dialog.resize(420, 310);
+    auto* layout = dialog.body();
+    QFormLayout form;
+    form.setContentsMargins(0, 0, 0, 0);
+    form.setSpacing(8);
     QLineEdit title(q(task.title), &dialog);
     QTextEdit note(q(task.note), &dialog);
     note.setAcceptRichText(false);
@@ -1508,7 +1782,8 @@ void Window::details() {
     form.addRow("Note", &note);
     form.addRow("Tags", &tags);
     TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
-    form.addRow(&buttons);
+    layout->addLayout(&form);
+    layout->addWidget(&buttons);
     auto* save_shortcut = new QShortcut(&dialog);
     save_shortcut->setKeys({QKeySequence(Qt::CTRL | Qt::Key_Return), QKeySequence(Qt::CTRL | Qt::Key_Enter)});
     connect(save_shortcut, &QShortcut::activated, buttons.button(QDialogButtonBox::Save), &QPushButton::click);
@@ -1529,22 +1804,24 @@ void Window::details() {
             dialog.accept();
             changed(task.id);
         } catch (const std::exception& error) {
-            QMessageBox::warning(&dialog, "Task details", q(error.what()));
+            show_notice(&dialog, "Task details", q(error.what()));
         }
     });
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     note.setFocus();
+    center_dialog(dialog, this);
     dialog.exec();
 }
 
 void Window::desktop_preferences() {
     const auto original_opacity = opacity_;
     const bool original_autostart = login_autostart_enabled();
-    QDialog dialog(this);
-    dialog.setWindowTitle("Desktop Preferences");
+    CardDialog dialog("Desktop preferences", this);
     dialog.setMinimumWidth(420);
-    dialog.setStyleSheet("QPushButton:focus { border-color: #8be0ba; }");
-    QFormLayout form(&dialog);
+    auto* layout = dialog.body();
+    QFormLayout form;
+    form.setContentsMargins(0, 0, 0, 0);
+    form.setSpacing(8);
     QLabel transparency_label("Transparency", &dialog);
     transparency_label.setObjectName("transparencyLabel");
     QSlider transparency(Qt::Horizontal, &dialog);
@@ -1593,10 +1870,11 @@ void Window::desktop_preferences() {
     form.addRow(&focus_label, &focus);
     form.addRow(&feedback);
     QLabel keys("j/k Move   h/l Adjust   R Reset   Ctrl+Enter Save", &dialog);
-    keys.setObjectName("summary");
-    form.addRow(&keys);
+    keys.setObjectName("status");
     TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel | QDialogButtonBox::Reset, &dialog);
-    form.addRow(&buttons);
+    layout->addLayout(&form);
+    layout->addWidget(&keys);
+    layout->addWidget(&buttons);
     auto* reset = buttons.button(QDialogButtonBox::Reset);
     connect(reset, &QPushButton::clicked, &dialog, [&] {
         transparency.setValue(default_transparency_percent);
@@ -1676,6 +1954,7 @@ void Window::desktop_preferences() {
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     transparency.setFocus();
     highlight_row(&transparency);
+    center_dialog(dialog, this, true);
     auto result = dialog.exec();
     disconnect(focus_changed);
     if (result != QDialog::Accepted) {
@@ -1686,10 +1965,12 @@ void Window::desktop_preferences() {
 
 void Window::settings() {
     auto config = load_config(directory_);
-    QDialog dialog(this);
-    dialog.setWindowTitle("Sync settings");
-    dialog.resize(460, 180);
-    QFormLayout form(&dialog);
+    CardDialog dialog("Sync settings", this);
+    dialog.resize(460, 210);
+    auto* layout = dialog.body();
+    QFormLayout form;
+    form.setContentsMargins(0, 0, 0, 0);
+    form.setSpacing(8);
     QLineEdit url(q(config.url), &dialog);
     url.setPlaceholderText("https://todo.example.com");
     QLineEdit token(q(config.token), &dialog);
@@ -1701,7 +1982,8 @@ void Window::settings() {
     form.addRow("Token", &token);
     form.addRow(&use_ca, &choose_ca);
     TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
-    form.addRow(&buttons);
+    layout->addLayout(&form);
+    layout->addWidget(&buttons);
     connect(&choose_ca, &QPushButton::clicked, &dialog, [&] {
         auto path = QFileDialog::getOpenFileName(&dialog, "Choose a CA certificate", {}, "PEM (*.pem *.crt);;All files (*)");
         if (path.isEmpty()) return;
@@ -1709,7 +1991,7 @@ void Window::settings() {
             config.ca = read_file(fs_path(path), 128 * 1024);
             use_ca.setChecked(true);
         } catch (const std::exception& error) {
-            QMessageBox::warning(&dialog, "Certificate", q(error.what()));
+            show_notice(&dialog, "Certificate", q(error.what()));
         }
     });
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
@@ -1725,10 +2007,11 @@ void Window::settings() {
             update_status();
             sync_soon_->start(100);
         } catch (const std::exception& error) {
-            QMessageBox::warning(&dialog, "Sync settings", q(error.what()));
+            show_notice(&dialog, "Sync settings", q(error.what()));
         }
     });
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    center_dialog(dialog, this);
     dialog.exec();
 }
 
@@ -1741,21 +2024,20 @@ void Window::import_file() {
 }
 
 void Window::import_markdown_text() {
-    QDialog dialog(this);
-    dialog.setWindowTitle("Import Markdown text");
-    dialog.resize(490, 290);
-    QVBoxLayout layout(&dialog);
+    CardDialog dialog("Import Markdown text", this);
+    dialog.resize(490, 320);
+    auto* layout = dialog.body();
     QTextEdit editor(&dialog);
     editor.setAcceptRichText(false);
     editor.setAccessibleName("Markdown tasks");
     editor.setPlaceholderText("- [ ] Task\n- [x] Completed task");
-    layout.addWidget(&editor);
+    layout->addWidget(&editor, 1);
 
     QLabel feedback(&dialog);
     feedback.setTextFormat(Qt::PlainText);
     feedback.setWordWrap(true);
     feedback.hide();
-    layout.addWidget(&feedback);
+    layout->addWidget(&feedback);
     auto error = [&](const QString& text) {
         feedback.setText(text);
         feedback.show();
@@ -1766,7 +2048,7 @@ void Window::import_markdown_text() {
     auto* import = buttons.addButton("Import", QDialogButtonBox::AcceptRole);
     auto* submit = new QShortcut(QKeySequence("Ctrl+Return"), &dialog);
     connect(submit, &QShortcut::activated, import, &QPushButton::click);
-    layout.addWidget(&buttons);
+    layout->addWidget(&buttons);
     connect(paste, &QPushButton::clicked, &dialog, [&] {
         const auto text = QApplication::clipboard()->text();
         if (text.isEmpty()) { error("The clipboard has no text"); return; }
@@ -1792,6 +2074,7 @@ void Window::import_markdown_text() {
         }
     });
     editor.setFocus();
+    center_dialog(dialog, this);
     if (dialog.exec() == QDialog::Accepted) {
         changed(first);
         message(QString("Imported %1").arg(count));
@@ -1808,22 +2091,17 @@ void Window::backup() {
 
 void Window::quick_add() {
     if (quick_) { present(quick_); return; }
-    auto* dialog = new QDialog(nullptr, Qt::Tool | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint);
+    auto* dialog = new CardDialog("Quick add", nullptr, Qt::Tool | Qt::WindowStaysOnTopHint);
     quick_ = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setStyleSheet(window_style);
-    dialog->setWindowTitle("UniTodo Quick Add");
-    dialog->setMinimumWidth(410);
-    auto* body = new QVBoxLayout(dialog);
-    body->setContentsMargins(17, 15, 17, 14);
-    auto* label = new QLabel("Quick add", dialog);
-    label->setObjectName("brand");
+    dialog->setMinimumWidth(360);
+    auto* body = dialog->body();
+    body->setSpacing(8);
     auto* title = new QLineEdit(dialog);
     title->setPlaceholderText("Task title");
     auto* hint = new QLabel("Enter to add  ·  Esc to cancel", dialog);
     hint->setObjectName("summary");
     hint->setTextFormat(Qt::PlainText);
-    body->addWidget(label);
     body->addWidget(title);
     body->addWidget(hint);
     connect(dialog, &QObject::destroyed, this, [this] { quick_ = nullptr; });
@@ -1836,8 +2114,7 @@ void Window::quick_add() {
             hint->setText(q(error.what()));
         }
     });
-    dialog->adjustSize();
-    ensure_on_screen(dialog, true);
+    center_dialog(*dialog, nullptr, true);
     present(dialog);
     title->setFocus();
 }
