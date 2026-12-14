@@ -238,7 +238,7 @@ void run_tui(const std::filesystem::path& directory) {
                     break;
                 }
                 case Action::yank: copy(view.selected_tasks()); break;
-                case Action::yank_all: command({"yank", "all"}); break;
+                case Action::yank_view: copy(view.tasks); break;
                 case Action::paste: {
                     const auto tasks = storage.add(parse_markdown(clipboard_read(), true),
                                                    view.current() ? view.current()->id : "");

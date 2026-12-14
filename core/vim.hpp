@@ -11,7 +11,7 @@ Filter cycle_filter(Filter current, bool backwards);
 
 enum class Action {
     none, up, down, first, last, page_up, page_down, edit, below, above, remove, toggle,
-    undo, move_down, move_up, yank, yank_all, paste, visual, search, next, previous, command, escape, add,
+    undo, move_down, move_up, yank, yank_view, paste, visual, search, next, previous, command, escape, add,
     previous_filter, next_filter, sync, details
 };
 

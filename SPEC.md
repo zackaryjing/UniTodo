@@ -10,7 +10,7 @@ UniTodo 是自用的、以 Vim 为主要交互方式的离线 Todo。支持 Ubun
 - 编辑立即写本地 SQLite，编辑与同步队列处于同一事务。桌面在窗口可见时定期同步，获得焦点及完成编辑时尝试同步。命令行通过 `todo sync` 主动同步。
 - 桌面有完整窗口、透明置顶浮窗和快速录入。浮窗顶部可拖动，正常点击标题可选中任务，复选框和 `Enter` 切换完成状态。全局快捷键呼出浮窗或快速录入，回车提交录入，Esc 取消。用 `:prefs` 调整透明度、登录自启动和全局唤起键。
 - Vim 键位包括 `j/k`、`gg/G`、`Ctrl+d/u`、`a`、`e`、`o/O`、`d`、`Enter`、`u`、`J/K`、`yy`、`p`、`V`、`/`、`n/N`、`R` 和命令模式。桌面和 TUI 共用键位和选择逻辑。`Space` 是 Leader，`<Space>y` 复制 Markdown，`<Space>p` 从剪贴板导入。`V` 进入 Visual Line 整行选择。`L/H` 循环切换完成状态过滤。
-- `todo copy`、`vag`、`<Space>vag` 和 `:yank all` 复制全部任务的 Markdown checkbox 列表。Markdown 导入导出交换标题和完成状态。桌面用 `:import text` 粘贴和编辑待导入的 Markdown，完整的任务数据可用 SQLite 备份。
+- `todo copy` 和 `:yank all` 复制全部任务的 Markdown checkbox 列表，`vag` 和 `<Space>vag` 复制当前视图中的任务。Markdown 导入导出交换标题和完成状态。桌面用 `:import text` 粘贴和编辑待导入的 Markdown，完整的任务数据可用 SQLite 备份。
 - Android 采用原生 Kotlin、XML Views 和 RemoteViews。主界面底部设有 Pending、All、Done 和新增入口，顶部显示同步状态。点标题编辑，向右滑切换完成状态，向左滑删除且可撤销。按住右侧把手拖动排序，松手后将新顺序保存并同步。小组件支持横向和纵向调整尺寸、点左侧复选框完成、刷新和新增。小组件新增会打开完整应用的底部输入框。在 OriginOS 上，应用图标与小组件同页（或放在 Dock）可避免从应用返回桌面时的兜底缩放动画。小组件动效与快速添加的取舍见 [Android 小组件动效](docs/android-widget-animation.md)。
 
 ## 代码结构

@@ -10,7 +10,7 @@ Action Keymap::feed(std::string_view key) {
     reset();
     if (previous == "g" && key == "g") return Action::first;
     if ((previous == "y" || previous == "Space") && key == "y") return Action::yank;
-    if (previous == "va" && key == "g") return Action::yank_all;
+    if (previous == "va" && key == "g") return Action::yank_view;
     if (previous == "v" && key == "a") {
         prefix_ = "va";
         return Action::none;

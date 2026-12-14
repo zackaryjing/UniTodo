@@ -121,7 +121,7 @@ if(UNITODO_DESKTOP)
     install(TARGETS unitodo RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     if(WIN32)
         target_sources(unitodo PRIVATE desktop/unitodo.rc)
-        target_link_libraries(unitodo PRIVATE user32)
+        target_link_libraries(unitodo PRIVATE user32 shell32 ole32 uuid)
         if(Qt6_VERSION VERSION_GREATER_EQUAL 6.7)
             set(windows_deploy_options DEPLOY_TOOL_OPTIONS
                 --no-opengl-sw --no-system-d3d-compiler --no-translations)

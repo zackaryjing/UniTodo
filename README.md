@@ -35,9 +35,9 @@ GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。有系统托�
 
 进入 Insert 后可直接输入标题，按 `Enter` 保存，按 `Esc` 取消并返回 Normal。
 
-`Space` 是 Leader。`vag` 或 `<Space>vag` 复制全部任务。在 Visual Line 中用 `y` 或 `<Space>y` 复制选中的任务，`d` 删除，`Enter` 切换完成状态，`Esc` 退出整行选择。
+`Space` 是 Leader。`vag` 或 `<Space>vag` 按当前顺序复制列表中的任务，遵循 Pending、All、Done 以及标签和搜索筛选。在 Visual Line 中用 `y` 或 `<Space>y` 复制选中的任务，`d` 删除，`Enter` 切换完成状态，`Esc` 退出整行选择。
 
-点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:import text` 粘贴或编辑 Markdown 后导入，`:backup` 备份，`:quit` 退出进程。
+点击桌面同步图标也可立即同步，悬停查看状态。`:w` 和 `:sync` 同样可触发同步，`:q` 隐藏窗口或退出终端界面，`:yank all` 复制所有任务。用 `:filter all`、`:filter pending`、`:filter completed` 切换过滤，用 `:sort manual`、`:sort created` 或 `:sort title` 切换排序，用 `:tag research` 筛标签。桌面端用 `:pin` 开启置顶，`:nopin` 关闭置顶。`:opacity 0.8` 调整浮窗透明度，`:details` 编辑备注和标签，`:settings` 打开同步设置，`:import` 导入 Markdown 文件，`:import text` 粘贴或编辑 Markdown 后导入，`:backup` 备份，`:quit` 退出进程。
 
 命令支持唯一前缀，例如 `:fil all` 或桌面端的 `:det`。完整命令优先。如果前缀匹配多个命令，会列出候选。在 `:` 模式按 `Tab` / `Shift+Tab` 循环补全命令名。桌面的 `?` 列出命令及参数，长分组可以用 `Enter` 展开或折叠。
 
@@ -78,9 +78,11 @@ Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64
 ./scripts/build-windows.sh /mnt/c/UniTodoBuild /mnt/c/Qt/6.8.3/msvc2022_64 /mnt/c/vcpkg
 ```
 
+Windows 包可以解压后直接运行，保留同级的 `bin` 和 `plugins` 目录即可。任务和同步设置默认保存在 `%LOCALAPPDATA%\UniTodo`，桌面偏好保存在当前用户的 Qt 设置里。移动解压目录后，可以在 `:prefs` 里关闭并重新开启登录自启动来更新快捷方式路径。
+
 运行 `unitodo.exe` 后，默认用 `Win+J` 呼出并聚焦窗口，发生注册冲突时尝试 `Win+Alt+U`。用 `Win+Alt+N` 快速添加，`Ctrl+Shift+方向键` 在任务列表中移动窗口。
 
-用 `:prefs` 更改唤起键、透明度和登录自启动。Windows 默认关闭登录自启动，也可用 `unitodo.exe --background` 启动托盘。有通知区域时，主窗口显示时也只保留托盘图标。托盘提示和键位表显示实际可用的组合。快速添加的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `quickKey` 字符串值中修改。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。
+用 `:prefs` 更改唤起键、透明度和登录自启动。Windows 默认关闭登录自启动。勾选并保存后，UniTodo 在当前用户的 `shell:startup` 中创建 `UniTodo.lnk`，登录后用 `--background` 启动到托盘。有通知区域时，主窗口显示时也只保留托盘图标。托盘提示和键位表显示实际可用的组合。快速添加的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `quickKey` 字符串值中修改。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。
 
 Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。
 

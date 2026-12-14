@@ -11,6 +11,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -28,6 +29,8 @@
 #include <QFrame>
 #include <QSlider>
 #include <QStyledItemDelegate>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QSystemTrayIcon>
 #include <QTextEdit>
 #include <QThread>
@@ -69,7 +72,8 @@ constexpr CommandInfo desktop_commands[] = {
     {"full", "", "Open the full-size window"},
     {"import", "[file|text]", "Import Markdown from a file or editable text"},
     {"opacity", "0.5–1.0", "Set the opacity of the window background"},
-    {"pin", "", "Toggle always on top"},
+    {"nopin", "", "Turn off always on top"},
+    {"pin", "", "Keep the window always on top"},
     {"prefs", "", "Open appearance and startup preferences"},
     {"quit", "", "Quit UniTodo"},
     {"settings", "", "Open server, Token and certificate settings"},
@@ -93,7 +97,16 @@ const QString window_style = QStringLiteral(R"css(
         padding: 6px 10px; border: 1px solid transparent; border-radius: 6px;
     }
     QToolButton:hover, QPushButton:hover { background: #31433d; }
+    QPushButton { outline: none; }
     QPushButton:focus { border-color: #8be0ba; }
+    QCheckBox { spacing: 6px; outline: none; }
+    QCheckBox:focus { color: #adf3d2; }
+    QCheckBox::indicator {
+        width: 12px; height: 12px; border-radius: 3px;
+        background: #182924; border: 1px solid #577467;
+    }
+    QCheckBox::indicator:checked { background: #8be0ba; border-color: #8be0ba; }
+    QCheckBox::indicator:focus { border-color: #adf3d2; }
     QToolButton:checked { color: #adf3d2; background: #263e35; }
     QFrame#segments {
         background: rgba(236, 245, 240, 8);
@@ -121,11 +134,11 @@ const QString window_style = QStringLiteral(R"css(
         color: #a4b6b0; font-size: 11px;
     }
     QToolButton#help:hover { color: #e3ece8; background: #32413b; }
-    QLineEdit, QTextEdit {
+    QLineEdit, QTextEdit, QPushButton#focusShortcut {
         color: #eef7f2; background: #182924; selection-background-color: #4e7867;
         border: 1px solid #48685a; border-radius: 6px; padding: 7px 9px;
     }
-    QLineEdit:focus, QTextEdit:focus { border-color: #8be0ba; }
+    QLineEdit:focus, QTextEdit:focus, QPushButton#focusShortcut:focus { border-color: #8be0ba; }
     QListWidget { background: transparent; border: 0; outline: 0; padding: 0; }
     QSlider::groove:horizontal { background: #48685a; height: 4px; border-radius: 2px; }
     QSlider::sub-page:horizontal { background: #8be0ba; border-radius: 2px; }
@@ -163,6 +176,33 @@ class TextDialogButtons : public QDialogButtonBox {
 public:
     TextDialogButtons(StandardButtons actions, QWidget* parent) : QDialogButtonBox(actions, parent) {
         for (auto* action_button : buttons()) action_button->setIcon(QIcon());
+    }
+};
+
+void draw_checkmark(QPainter& painter, const QRectF& box, const QColor& color) {
+    const auto center = box.center();
+    const auto scale = std::min(box.width(), box.height()) / 14.0;
+    painter.setPen(QPen(color, 1.4 * scale, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPolyline(QPolygonF{center + QPointF(-4, 0) * scale,
+                                   center + QPointF(-1, 3) * scale,
+                                   center + QPointF(4, -3) * scale});
+}
+
+class CardCheckBox : public QCheckBox {
+public:
+    using QCheckBox::QCheckBox;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        QStylePainter painter(this);
+        painter.drawControl(QStyle::CE_CheckBox, option);
+        if (!isChecked()) return;
+
+        const auto indicator = style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        draw_checkmark(painter, indicator, QColor("#17211e"));
     }
 };
 
@@ -231,6 +271,7 @@ private:
 };
 
 constexpr int toolbar_icon_size = 18;
+constexpr auto synced_icon_color = "#adf3d2";
 
 QIcon toolbar_icon(const QColor& color, const std::function<void(QPainter&)>& draw) {
     QIcon icon;
@@ -255,8 +296,8 @@ QIcon close_icon() {
     });
 }
 
-QIcon pin_icon() {
-    return toolbar_icon(QColor("#dfede6"), [](QPainter& painter) {
+QIcon pin_icon(bool pinned) {
+    return toolbar_icon(QColor(pinned ? synced_icon_color : "#dfede6"), [](QPainter& painter) {
         painter.translate(9, 9);
         painter.rotate(35);
         QPainterPath head;
@@ -302,7 +343,7 @@ const QIcon& sync_icon(SyncIndicator state) {
     static const QIcon idle = make_icon(SyncIndicator::idle, QColor("#abbbb4"));
     static const QIcon queued = make_icon(SyncIndicator::queued, QColor("#e9c487"));
     static const QIcon syncing = make_icon(SyncIndicator::syncing, QColor("#a8dbe8"));
-    static const QIcon synced = make_icon(SyncIndicator::synced, QColor("#adf3d2"));
+    static const QIcon synced = make_icon(SyncIndicator::synced, QColor(synced_icon_color));
     static const QIcon failed = make_icon(SyncIndicator::failed, QColor("#f1a49a"));
     switch (state) {
         case SyncIndicator::queued: return queued;
@@ -347,13 +388,7 @@ public:
         painter->setPen(QPen(done ? QColor("#79bb9d") : QColor("#a1bcb1"), 1.1));
         painter->setBrush(done ? QBrush(QColor("#315746")) : QBrush(Qt::NoBrush));
         painter->drawRoundedRect(checkbox, 3, 3);
-        if (done) {
-            painter->setPen(QPen(QColor("#bdf2d5"), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            QPolygon check;
-            check << checkbox.topLeft() + QPoint(3, 7) << checkbox.topLeft() + QPoint(6, 10)
-                  << checkbox.topLeft() + QPoint(11, 4);
-            painter->drawPolyline(check);
-        }
+        if (done) draw_checkmark(*painter, checkbox, QColor("#bdf2d5"));
 
         auto font = item.font;
         font.setStrikeOut(done);
@@ -699,6 +734,59 @@ void center_dialog(QDialog& dialog, QWidget* parent, bool resize = false) {
     ensure_on_screen(&dialog, !parent || !parent->isVisible());
 }
 
+int settings_control_height(const QWidget& widget) {
+    return std::max(36, widget.fontMetrics().height() + 18);
+}
+
+class SettingsForm : public QGridLayout {
+public:
+    explicit SettingsForm(CardDialog& dialog) : dialog_(dialog) {
+        dialog_.setMinimumWidth(460);
+        setContentsMargins(0, 0, 0, 0);
+        setHorizontalSpacing(12);
+        setVerticalSpacing(8);
+        setColumnMinimumWidth(0, 116);
+        setColumnStretch(1, 1);
+        dialog_.body()->addLayout(this);
+    }
+
+    void add_row(const QString& text, QWidget& field, QWidget* buddy = nullptr) {
+        auto* label = new QLabel(text, &dialog_);
+        const auto normal_font = label->font();
+        auto bold_font = normal_font;
+        bold_font.setBold(true);
+        label->setFont(bold_font);
+        label->setMinimumWidth(label->sizeHint().width());
+        label->setFont(normal_font);
+        label->setBuddy(buddy ? buddy : &field);
+
+        field.setFixedHeight(settings_control_height(dialog_));
+        const int row = count() / 2;
+        addWidget(label, row, 0, Qt::AlignVCenter);
+        addWidget(&field, row, 1);
+    }
+
+    int exec() {
+        auto highlight_row = [this](QWidget* current) {
+            for (int row = 0; row < rowCount(); ++row) {
+                auto* label = itemAtPosition(row, 0)->widget();
+                auto* field = itemAtPosition(row, 1)->widget();
+                const bool focused = current && (field == current || field->isAncestorOf(current));
+                label->setStyleSheet(focused ? "color: #adf3d2; font-weight: bold;" : "");
+            }
+        };
+        QObject focus_scope;
+        QObject::connect(qApp, &QApplication::focusChanged, &focus_scope,
+            [&highlight_row](QWidget*, QWidget* current) { highlight_row(current); });
+        highlight_row(dialog_.focusWidget());
+        center_dialog(dialog_, dialog_.parentWidget(), true);
+        return dialog_.exec();
+    }
+
+private:
+    CardDialog& dialog_;
+};
+
 void show_notice(QWidget* parent, const QString& title, const QString& text) {
     CardDialog dialog(title, parent);
     auto* message = new QLabel(text, &dialog);
@@ -910,7 +998,6 @@ Window::Window(std::filesystem::path directory)
     sync_button_->setAccessibleName("Sync now (R)");
     pin_button_ = button({}, "Toggle always on top (Ctrl+Shift+P)", header_);
     pin_button_->setObjectName("chrome");
-    pin_button_->setIcon(pin_icon());
     pin_button_->setIconSize({16, 16});
     pin_button_->setFixedSize(24, 24);
     pin_button_->setCheckable(true);
@@ -1108,6 +1195,7 @@ void Window::set_pinned(bool pinned) {
     pinned_ = pinned;
     preferences_.setValue("pinned", pinned_);
     pin_button_->setChecked(pinned_);
+    pin_button_->setIcon(pin_icon(pinned_));
     if (visible && set_native_pin(this, pinned_)) return;
     auto type = Qt::Window;
 #ifdef Q_OS_LINUX
@@ -1264,7 +1352,7 @@ void Window::keyboard_help() {
         {"J / K", "Move the selected task down or up"},
         {"V (Shift+v)", "Enter Visual Line mode"},
         {"yy / Space y", "Copy the current task as Markdown"},
-        {"vag / Space vag", "Copy all tasks as Markdown"},
+        {"vag / Space vag", "Copy tasks in the current view as Markdown"},
         {"p / Space p", "Paste tasks from the clipboard"},
         {"/   n / N", "Search, or go to next or previous match"},
         {"R (Shift+r)", "Sync now"},
@@ -1667,8 +1755,8 @@ void Window::action(Action action) {
                 break;
             }
             case Action::yank:
-            case Action::yank_all:
-                if (action == Action::yank_all) command({"yank", "all"});
+            case Action::yank_view:
+                if (action == Action::yank_view) copy_tasks(view_.tasks);
                 else copy_tasks(view_.selected_tasks());
                 view_.cancel_visual();
                 refresh_selection();
@@ -1691,7 +1779,7 @@ void Window::command(const Command& command) {
     if (view_command(view_, command)) { refresh(); return; }
     if (command.name == "q") hide();
     else if (command.name == "w" || command.name == "sync") start_sync(true);
-    else if (command.name == "pin") set_pinned(!pinned_);
+    else if (command.name == "pin" || command.name == "nopin") set_pinned(command.name == "pin");
     else if (command.name == "full") show_full();
     else if (command.name == "details") details();
     else if (command.name == "prefs") desktop_preferences();
@@ -1817,41 +1905,41 @@ void Window::desktop_preferences() {
     const auto original_opacity = opacity_;
     const bool original_autostart = login_autostart_enabled();
     CardDialog dialog("Desktop preferences", this);
-    dialog.setMinimumWidth(420);
     auto* layout = dialog.body();
-    QFormLayout form;
-    form.setContentsMargins(0, 0, 0, 0);
-    form.setSpacing(8);
-    QLabel transparency_label("Transparency", &dialog);
-    transparency_label.setObjectName("transparencyLabel");
-    QSlider transparency(Qt::Horizontal, &dialog);
+    SettingsForm form(dialog);
+    QWidget transparency_controls(&dialog);
+    auto* controls = new QHBoxLayout(&transparency_controls);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(8);
+    QSlider transparency(Qt::Horizontal, &transparency_controls);
     transparency.setAccessibleName("Background transparency");
     transparency.setRange(0, 50);
     transparency.setValue(qRound((1.0 - opacity_) * 100));
-    QLabel percent(QString("%1%").arg(transparency.value()), &dialog);
-    percent.setFixedWidth(40);
-    auto* controls = new QHBoxLayout;
+    QLabel percent(QString("%1%").arg(transparency.value()), &transparency_controls);
+    percent.setMinimumWidth(percent.fontMetrics().horizontalAdvance("50%"));
+    percent.setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     controls->addWidget(&transparency, 1);
     controls->addWidget(&percent);
-    form.addRow(&transparency_label, controls);
+    form.add_row("Transparency", transparency_controls, &transparency);
     connect(&transparency, &QSlider::valueChanged, &dialog, [&](int value) {
         percent.setText(QString("%1%").arg(value));
         opacity_ = 1.0 - value / 100.0;
         update();
     });
 
-    QLabel login_label("Login", &dialog);
-    login_label.setObjectName("loginLabel");
-    QCheckBox autostart("Start in the tray at login", &dialog);
+    CardCheckBox autostart("Start in the tray at login", &dialog);
     autostart.setChecked(original_autostart);
-    form.addRow(&login_label, &autostart);
+    form.add_row("Login", autostart);
 
-    QLabel focus_label("Focus shortcut", &dialog);
-    focus_label.setObjectName("focusShortcutLabel");
     ShortcutCapture focus(&dialog);
     QLabel feedback(&dialog);
     feedback.setTextFormat(Qt::PlainText);
     feedback.setWordWrap(true);
+    feedback.hide();
+    auto show_feedback = [&](const QString& text) {
+        feedback.setText(text);
+        feedback.show();
+    };
     QKeySequence original_shortcut;
     try {
 #ifdef Q_OS_WIN
@@ -1865,14 +1953,13 @@ void Window::desktop_preferences() {
         focus.set_shortcut(original_shortcut);
     } catch (const std::exception& error) {
         focus.setEnabled(false);
-        feedback.setText(q(error.what()));
+        show_feedback(q(error.what()));
     }
-    form.addRow(&focus_label, &focus);
-    form.addRow(&feedback);
+    form.add_row("Focus shortcut", focus);
     QLabel keys("j/k Move   h/l Adjust   R Reset   Ctrl+Enter Save", &dialog);
     keys.setObjectName("status");
     TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel | QDialogButtonBox::Reset, &dialog);
-    layout->addLayout(&form);
+    layout->addWidget(&feedback);
     layout->addWidget(&keys);
     layout->addWidget(&buttons);
     auto* reset = buttons.button(QDialogButtonBox::Reset);
@@ -1880,30 +1967,9 @@ void Window::desktop_preferences() {
         transparency.setValue(default_transparency_percent);
         autostart.setChecked(default_login_autostart);
         if (focus.isEnabled()) focus.set_shortcut(default_focus_shortcut());
-        feedback.setText("Defaults selected. Save to apply.");
+        show_feedback("Defaults selected. Save to apply.");
     });
 
-    const std::pair<QLabel*, QWidget*> rows[] = {
-        {&transparency_label, &transparency}, {&login_label, &autostart}, {&focus_label, &focus},
-    };
-    for (const auto& row : rows) {
-        auto* label = row.first;
-        const auto normal_font = label->font();
-        const auto normal_size = label->sizeHint();
-        auto bold_font = normal_font;
-        bold_font.setBold(true);
-        label->setFont(bold_font);
-        label->setMinimumSize(normal_size.expandedTo(label->sizeHint()));
-        label->setFont(normal_font);
-    }
-    auto highlight_row = [&](QWidget* current) {
-        for (const auto& [label, control] : rows) {
-            label->setStyleSheet(control == current ? "color: #adf3d2; font-weight: bold;" : "");
-        }
-    };
-    auto focus_changed = connect(qApp, &QApplication::focusChanged, &dialog, [&](QWidget*, QWidget* current) {
-        if (current && dialog.isAncestorOf(current)) highlight_row(current);
-    });
     QList<QWidget*> options{&transparency, &autostart};
     if (focus.isEnabled()) options.append(&focus);
     auto move_focus = [&](bool backwards) {
@@ -1948,16 +2014,12 @@ void Window::desktop_preferences() {
             preferences_.setValue("opacity", opacity_);
             dialog.accept();
         } catch (const std::exception& error) {
-            feedback.setText(q(error.what()));
+            show_feedback(q(error.what()));
         }
     });
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     transparency.setFocus();
-    highlight_row(&transparency);
-    center_dialog(dialog, this, true);
-    auto result = dialog.exec();
-    disconnect(focus_changed);
-    if (result != QDialog::Accepted) {
+    if (form.exec() != QDialog::Accepted) {
         opacity_ = original_opacity;
         update();
     }
@@ -1966,24 +2028,27 @@ void Window::desktop_preferences() {
 void Window::settings() {
     auto config = load_config(directory_);
     CardDialog dialog("Sync settings", this);
-    dialog.resize(460, 210);
-    auto* layout = dialog.body();
-    QFormLayout form;
-    form.setContentsMargins(0, 0, 0, 0);
-    form.setSpacing(8);
+    SettingsForm form(dialog);
     QLineEdit url(q(config.url), &dialog);
     url.setPlaceholderText("https://todo.example.com");
     QLineEdit token(q(config.token), &dialog);
     token.setEchoMode(QLineEdit::Password);
-    QCheckBox use_ca("Use a private CA", &dialog);
+    QWidget certificate_controls(&dialog);
+    auto* controls = new QHBoxLayout(&certificate_controls);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(8);
+    CardCheckBox use_ca("Use a private CA", &certificate_controls);
     use_ca.setChecked(!config.ca.empty());
-    QPushButton choose_ca("Choose PEM…", &dialog);
-    form.addRow("Server URL", &url);
-    form.addRow("Token", &token);
-    form.addRow(&use_ca, &choose_ca);
+    QPushButton choose_ca("Choose PEM…", &certificate_controls);
+    choose_ca.setFixedHeight(settings_control_height(dialog));
+    controls->addWidget(&use_ca);
+    controls->addStretch(1);
+    controls->addWidget(&choose_ca);
+    form.add_row("Server URL", url);
+    form.add_row("Token", token);
+    form.add_row("Certificate", certificate_controls, &use_ca);
     TextDialogButtons buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
-    layout->addLayout(&form);
-    layout->addWidget(&buttons);
+    dialog.body()->addWidget(&buttons);
     connect(&choose_ca, &QPushButton::clicked, &dialog, [&] {
         auto path = QFileDialog::getOpenFileName(&dialog, "Choose a CA certificate", {}, "PEM (*.pem *.crt);;All files (*)");
         if (path.isEmpty()) return;
@@ -2011,8 +2076,7 @@ void Window::settings() {
         }
     });
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    center_dialog(dialog, this);
-    dialog.exec();
+    form.exec();
 }
 
 void Window::import_file() {

@@ -15,8 +15,10 @@ void verify() {
     Keymap keys;
     check(keys.feed("Space") == Action::none && keys.feed("y") == Action::yank, "Leader y");
     check(keys.feed("Space") == Action::none && keys.feed("p") == Action::paste, "Leader p");
+    check(keys.feed("v") == Action::none && keys.feed("a") == Action::none &&
+          keys.feed("g") == Action::yank_view, "vag copies the current view");
     check(keys.feed("Space") == Action::none && keys.feed("v") == Action::none &&
-          keys.feed("a") == Action::none && keys.feed("g") == Action::yank_all, "Leader vag");
+          keys.feed("a") == Action::none && keys.feed("g") == Action::yank_view, "Leader vag copies the current view");
     check(keys.feed("V") == Action::visual && keys.feed("Enter") == Action::toggle &&
           keys.feed("d") == Action::remove && keys.feed("R") == Action::sync, "Normal and visual key actions");
     check(keys.feed("v") == Action::none && keys.feed("Esc") == Action::escape &&
