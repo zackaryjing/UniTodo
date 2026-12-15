@@ -171,18 +171,17 @@ internal class TaskList(
                 val top = item.top.toFloat()
                 val end = item.right.toFloat()
                 val bottom = item.bottom.toFloat()
-                c.save()
-                if (right) c.clipRect(left, top, left + dX, bottom)
-                else c.clipRect(end + dX, top, end, bottom)
+                val revealedWidth = abs(dX).coerceAtMost(end - left)
+                val revealedLeft = if (right) left else end - revealedWidth
+                val radius = 10 * density
                 paint.color = if (right) completeColor else deleteColor
-                c.drawRoundRect(left, top, end, bottom, 10 * density, 10 * density, paint)
+                c.drawRoundRect(revealedLeft, top, revealedLeft + revealedWidth, bottom, radius, radius, paint)
                 val width = paint.measureText(label)
-                if (abs(dX) >= width + 24 * density) {
+                if (revealedWidth >= width + 24 * density) {
                     paint.color = textColor
                     val x = if (right) left + 16 * density else end - width - 16 * density
                     c.drawText(label, x, (top + bottom - paint.ascent() - paint.descent()) / 2, paint)
                 }
-                c.restore()
             }
             super.onChildDraw(c, list, holder, dX, dY, actionState, isCurrentlyActive)
         }

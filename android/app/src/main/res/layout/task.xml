@@ -3,7 +3,7 @@
     android:minHeight="56dp" android:layout_marginBottom="6dp" android:background="@drawable/task_row"
     android:gravity="center_vertical" android:orientation="horizontal">
     <CheckBox android:id="@+id/task_check" android:layout_width="48dp" android:layout_height="48dp"
-        android:paddingStart="6dp" android:buttonTint="@color/accent" android:contentDescription="Toggle completion" />
+        android:layout_marginStart="8dp" android:buttonTint="@color/accent" android:contentDescription="Toggle completion" />
     <LinearLayout android:id="@+id/task_body" android:layout_width="0dp" android:layout_height="wrap_content"
         android:layout_weight="1" android:orientation="vertical" android:paddingEnd="6dp"
         android:paddingTop="10dp" android:paddingBottom="10dp">

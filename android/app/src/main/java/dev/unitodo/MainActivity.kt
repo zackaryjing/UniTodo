@@ -88,7 +88,6 @@ class MainActivity : Activity() {
             val expected = pendingUndo ?: return@setOnClickListener
             localChange { if (!store.undo(expected)) toast("This deletion is no longer the latest change") }
         }
-        findViewById<View>(R.id.quick_cancel).setOnClickListener { hideQuickAdd() }
         findViewById<View>(R.id.quick_save).setOnClickListener { saveQuickAdd() }
         quickTitle.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_DONE) { saveQuickAdd(); true } else false
