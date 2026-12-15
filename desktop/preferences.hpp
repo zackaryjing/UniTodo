@@ -14,6 +14,7 @@ inline constexpr bool default_login_autostart = true;
 
 bool login_autostart_enabled();
 void set_login_autostart(bool enabled);
+void migrate_login_autostart();
 QKeySequence default_focus_shortcut();
 QKeySequence configured_focus_shortcut();
 QString focus_shortcut_label(const QKeySequence& shortcut);

@@ -55,37 +55,85 @@ private:
 
 constexpr auto release_com = [](auto* object) { object->Release(); };
 
-void write_startup_shortcut(const QString& path) {
+auto create_shell_link() {
+    IShellLinkW* shell_link = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shell_link)))) {
+        throw InputError("Could not open Windows shortcut support");
+    }
+    return std::unique_ptr<IShellLinkW, decltype(release_com)>(shell_link);
+}
+
+auto shortcut_file(IShellLinkW& link) {
+    IPersistFile* persist_file = nullptr;
+    if (FAILED(link.QueryInterface(IID_PPV_ARGS(&persist_file)))) {
+        throw InputError("Could not access the Windows startup shortcut");
+    }
+    return std::unique_ptr<IPersistFile, decltype(release_com)>(persist_file);
+}
+
+void save_startup_shortcut(IPersistFile& file, const QString& path) {
     const auto directory = QFileInfo(path).absolutePath();
     if (!QDir().mkpath(directory)) throw InputError("Could not create the Windows Startup folder");
     QTemporaryDir temporary(QDir(directory).filePath("UniTodo.XXXXXX"));
     if (!temporary.isValid()) throw InputError("Could not prepare the Windows startup shortcut");
 
-    const ComApartment com;
-    IShellLinkW* shell_link = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shell_link)))) {
-        throw InputError("Could not create the Windows startup shortcut");
-    }
-    const std::unique_ptr<IShellLinkW, decltype(release_com)> link(shell_link);
-    const auto executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
-    const auto working_directory = QDir::toNativeSeparators(QCoreApplication::applicationDirPath()).toStdWString();
-    IPersistFile* persist_file = nullptr;
-    if (FAILED(link->SetPath(executable.c_str())) || FAILED(link->SetArguments(L"--background")) ||
-        FAILED(link->SetWorkingDirectory(working_directory.c_str())) ||
-        FAILED(link->QueryInterface(IID_PPV_ARGS(&persist_file)))) {
-        throw InputError("Could not configure the Windows startup shortcut");
-    }
-    const std::unique_ptr<IPersistFile, decltype(release_com)> file(persist_file);
     const auto staged = QDir::toNativeSeparators(temporary.filePath("UniTodo.lnk")).toStdWString();
     const auto target = QDir::toNativeSeparators(path).toStdWString();
-    if (FAILED(file->Save(staged.c_str(), FALSE)) ||
+    if (FAILED(file.Save(staged.c_str(), FALSE)) ||
         !MoveFileExW(staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         throw InputError("Could not save the Windows startup shortcut");
     }
 }
+
+void write_startup_shortcut(const QString& path) {
+    const ComApartment com;
+    const auto link = create_shell_link();
+    const auto executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
+    const auto working_directory = QDir::toNativeSeparators(QCoreApplication::applicationDirPath()).toStdWString();
+    if (FAILED(link->SetPath(executable.c_str())) || FAILED(link->SetArguments(L"--show")) ||
+        FAILED(link->SetWorkingDirectory(working_directory.c_str()))) {
+        throw InputError("Could not configure the Windows startup shortcut");
+    }
+    save_startup_shortcut(*shortcut_file(*link), path);
+}
+
+void migrate_startup_shortcut(const QString& path, const QString& executable) {
+    const ComApartment com;
+    const auto link = create_shell_link();
+    const auto file = shortcut_file(*link);
+    const auto target = QDir::toNativeSeparators(path).toStdWString();
+    if (FAILED(file->Load(target.c_str(), STGM_READ))) throw InputError("Could not read the Windows startup shortcut");
+
+    wchar_t previous_executable[MAX_PATH]{};
+    wchar_t arguments[MAX_PATH]{};
+    if (FAILED(link->GetPath(previous_executable, MAX_PATH, nullptr, 0)) ||
+        FAILED(link->GetArguments(arguments, MAX_PATH))) {
+        throw InputError("Could not read the Windows startup command");
+    }
+    if (QString::fromWCharArray(previous_executable).compare(executable, Qt::CaseInsensitive) != 0 ||
+        QString::fromWCharArray(arguments) != "--background") return;
+    if (FAILED(link->SetArguments(L"--show"))) throw InputError("Could not update the Windows startup command");
+    save_startup_shortcut(*file, path);
+}
 #else
 QString autostart_directory() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/autostart";
+}
+
+QString desktop_entry_executable() {
+    auto path = QCoreApplication::applicationFilePath();
+    path.replace('\\', "\\\\\\\\");
+    for (auto ch : {QChar('"'), QChar('`'), QChar('$')}) path.replace(ch, QString("\\\\") + ch);
+    path.replace('%', "%%");
+    return '"' + path + '"';
+}
+
+void write_autostart_entry(const QString& path, const QString& entry) {
+    const auto data = entry.toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        throw InputError("Could not update the login startup entry");
+    }
 }
 #endif
 
@@ -151,16 +199,37 @@ void set_login_autostart(bool enabled) {
 #else
     auto directory = autostart_directory();
     if (!QDir().mkpath(directory)) throw InputError("Could not create the login startup directory");
-    auto path = QCoreApplication::applicationFilePath();
-    path.replace('\\', "\\\\\\\\");
-    for (auto ch : {QChar('"'), QChar('`'), QChar('$')}) path.replace(ch, QString("\\\\") + ch);
-    path.replace('%', "%%");
-    const auto entry = QString("[Desktop Entry]\nType=Application\nName=UniTodo\nExec=\"%1\" --background\n"
-        "Icon=checkbox-checked-symbolic\nTerminal=false\nHidden=%2\n").arg(path, enabled ? "false" : "true").toUtf8();
-    QSaveFile file(directory + "/unitodo.desktop");
-    if (!file.open(QIODevice::WriteOnly) || file.write(entry) != entry.size() || !file.commit()) {
-        throw InputError("Could not update the login startup entry");
+    const auto entry = QString("[Desktop Entry]\nType=Application\nName=UniTodo\nExec=%1 --show\n"
+        "Icon=checkbox-checked-symbolic\nTerminal=false\nHidden=%2\n").arg(desktop_entry_executable(), enabled ? "false" : "true");
+    write_autostart_entry(directory + "/unitodo.desktop", entry);
+#endif
+}
+
+void migrate_login_autostart() {
+#ifdef Q_OS_WIN
+    const auto executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const auto path = startup_shortcut_path();
+    if (QFile::exists(path)) migrate_startup_shortcut(path, executable);
+
+    auto legacy = legacy_startup_registry();
+    const auto command = '"' + executable + '"';
+    if (legacy.value("UniTodo").toString().compare(command + " --background", Qt::CaseInsensitive) == 0) {
+        legacy.setValue("UniTodo", command + " --show");
+        legacy.sync();
+        if (legacy.status() != QSettings::NoError) throw InputError("Could not update the Windows login startup entry");
     }
+#else
+    QFile file(autostart_directory() + "/unitodo.desktop");
+    if (!file.exists()) return;
+    if (!file.open(QIODevice::ReadOnly)) throw InputError("Could not read the login startup entry");
+    auto entry = QString::fromUtf8(file.readAll());
+    file.close();
+    const QRegularExpression background_exec("^Exec=" + QRegularExpression::escape(desktop_entry_executable()) +
+        R"(( --background)\r?$)", QRegularExpression::MultilineOption);
+    const auto match = background_exec.match(entry);
+    if (!match.hasMatch()) return;
+    entry.replace(match.capturedStart(1), match.capturedLength(1), " --show");
+    write_autostart_entry(file.fileName(), entry);
 #endif
 }
 

@@ -1927,7 +1927,7 @@ void Window::desktop_preferences() {
         update();
     });
 
-    CardCheckBox autostart("Start in the tray at login", &dialog);
+    CardCheckBox autostart("Start and show tasks at login", &dialog);
     autostart.setChecked(original_autostart);
     form.add_row("Login", autostart);
 

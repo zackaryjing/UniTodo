@@ -68,7 +68,7 @@ ctest --test-dir build --output-on-failure
 ./scripts/install-linux.sh build
 ```
 
-用 `:prefs` 更改 GNOME 全局唤起键。也可以用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。重新安装会保留已有的快捷键和登录自启动选择。
+用 `:prefs` 更改 GNOME 全局唤起键。也可以用系统键盘设置，或运行 `scripts/linux-shortcuts.py ~/.local/bin/unitodo --focus '<Super>j' --quick '<Super><Shift>a' --pin '<Super><Shift>o'`。重新安装会保留已有的快捷键和登录自启动选择。Ubuntu 默认登录自启动，开启时直接显示任务窗口。
 
 Windows 使用 Visual Studio 2022 的 C++ 桌面构建工具、Qt 6 的 MSVC x64 安装和 vcpkg。在 Windows PowerShell 中执行 `.\scripts\build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -VcpkgRoot C:\vcpkg`，将路径替换为实际的安装路径。构建输出在 `build-windows/package/bin`。
 
@@ -82,7 +82,7 @@ Windows 包可以解压后直接运行，保留同级的 `bin` 和 `plugins` 目
 
 运行 `unitodo.exe` 后，默认用 `Win+J` 呼出并聚焦窗口，发生注册冲突时尝试 `Win+Alt+U`。用 `Win+Alt+N` 快速添加，`Ctrl+Shift+方向键` 在任务列表中移动窗口。
 
-用 `:prefs` 更改唤起键、透明度和登录自启动。Windows 默认关闭登录自启动。勾选并保存后，UniTodo 在当前用户的 `shell:startup` 中创建 `UniTodo.lnk`，登录后用 `--background` 启动到托盘。有通知区域时，主窗口显示时也只保留托盘图标。托盘提示和键位表显示实际可用的组合。快速添加的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `quickKey` 字符串值中修改。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。
+用 `:prefs` 更改唤起键、透明度和登录自启动。Windows 默认关闭登录自启动。勾选并保存后，UniTodo 在当前用户的 `shell:startup` 中创建 `UniTodo.lnk`，登录后用 `--show` 打开任务窗口并沿用已保存的置顶状态。有通知区域时，主窗口显示时也只保留托盘图标。托盘提示和键位表显示实际可用的组合。快速添加的字母可在 `HKCU\Software\UniTodo\UniTodo` 的 `quickKey` 字符串值中修改。UniTodo 窗口内的置顶键是 `Ctrl+Shift+P`，PowerToys 置顶使用 `Win+Ctrl+T`。
 
 Android 最低支持 Android 12。构建用 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew :app:assembleDebug`。连线后可运行 `scripts/install-android.sh`。
 

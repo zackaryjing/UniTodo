@@ -37,14 +37,14 @@ DESKTOP
 install -d "$config_home/autostart"
 autostart_file="$config_home/autostart/unitodo.desktop"
 autostart_hidden=false
-if [ -f "$autostart_file" ] && grep -Eiq '^(Hidden=true|X-GNOME-Autostart-enabled=false)$' "$autostart_file"; then
+if [ -f "$autostart_file" ] && grep -Eiq '^[[:space:]]*(Hidden[[:space:]]*=[[:space:]]*true|X-GNOME-Autostart-enabled[[:space:]]*=[[:space:]]*false)[[:space:]]*$' "$autostart_file"; then
     autostart_hidden=true
 fi
 cat > "$autostart_file" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=UniTodo
-Exec="$desktop_exe" --background
+Exec="$desktop_exe" --show
 TryExec=$prefix/bin/unitodo
 Icon=checkbox-checked-symbolic
 Terminal=false

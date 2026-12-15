@@ -238,6 +238,13 @@ int main(int argc, char** argv) {
             if (!lock.isLocked()) throw todo::InputError("The existing UniTodo window could not be reached");
         }
 
+        if (!options.isSet("data-dir")) {
+            try {
+                todo::migrate_login_autostart();
+            } catch (const std::exception& error) {
+                qWarning("%s", error.what());
+            }
+        }
         todo::Window window(directory);
         QLocalServer server;
         server.setSocketOptions(QLocalServer::UserAccessOption);
