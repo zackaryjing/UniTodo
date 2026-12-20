@@ -17,7 +17,7 @@ UniTodo 是个人 Todo 工具。Ubuntu 和 Windows 的 Qt Widgets 界面、CLI �
 | `Alt+左键拖动` | 在窗口任意位置拖动，包括任务行和按钮 |
 | `?` | 打开键位表，`j` / `k` 或方向键循环浏览，`gg` / `G` 跳首尾，`/` 搜索，`Esc` 关闭 |
 
-GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。有系统托盘时，主窗打开也只显示托盘小图标，可从托盘菜单或用 `Super+J` 唤起。窗口任意一边或一角都可以缩放；按住工具栏空白、状态栏或列表空白可以移动窗口，也可用 GNOME 的 `Super+Shift+←/→` 在屏幕之间移动窗口。内部对话框没有标题栏，按 `Esc` 关闭。
+GNOME Wayland 使用 XWayland 实现窗口置顶和位置恢复。托盘就绪后，UniTodo 会自动移除 Dock 图标，主窗口继续显示。点 `×` 收起窗口，可从托盘菜单或用 `Super+J` 唤起。窗口任意一边或一角都可以缩放；按住工具栏空白、状态栏或列表空白可以移动窗口，也可用 GNOME 的 `Super+Shift+←/→` 在屏幕之间移动窗口。内部对话框没有标题栏，按 `Esc` 关闭。
 
 键位表里输入 `/gg`、`/V` 或 `/scroll` 可查找键位和操作说明。输入时会预览匹配，按 `Enter` 确认，`n` / `N` 切换匹配。选中命令后再按 `Enter` 可以执行。
 
@@ -59,7 +59,7 @@ todo status
 
 ## 构建与安装
 
-Ubuntu 依赖 CMake、C++20 编译器、SQLite 和 libcurl 开发文件、Qt 6 Widgets、XCB 开发文件（`libxcb1-dev`），以及用于 CLI 剪贴板的 `wl-clipboard` 或 `xclip`。构建 `todod` 的 TLS 支持还需要 OpenSSL 3 开发文件。
+Ubuntu 依赖 CMake、C++20 编译器、SQLite 和 libcurl 开发文件、Qt 6 Widgets 和 Qt D-Bus、XCB 开发文件（`libxcb1-dev`），以及用于 CLI 剪贴板的 `wl-clipboard` 或 `xclip`。构建 `todod` 的 TLS 支持还需要 OpenSSL 3 开发文件。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -30,6 +30,9 @@ public:
     ~Window() override;
 
     void dispatch(const QString& command);
+#ifdef UNITODO_XCB
+    void set_tray_available(bool available);
+#endif
 #ifdef Q_OS_WIN
     void set_windows_focus_handler(std::function<void(const QKeySequence&)> handler);
     void set_windows_shortcuts(const QKeySequence& focus, const QKeySequence& quick);
@@ -120,6 +123,9 @@ private:
     bool pinned_ = false;
     bool syncing_ = false;
     bool queued_sync_ = false;
+#ifdef UNITODO_XCB
+    bool tray_available_ = false;
+#endif
     double opacity_ = 1.0;
 };
 

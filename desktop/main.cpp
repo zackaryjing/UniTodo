@@ -18,11 +18,32 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 
+#include <memory>
+
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusServiceWatcher>
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
 namespace {
+
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+constexpr auto tray_watcher_service = "org.kde.StatusNotifierWatcher";
+
+bool x11_tray_available() {
+    if (!qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("GNOME", Qt::CaseInsensitive)) {
+        return QSystemTrayIcon::isSystemTrayAvailable();
+    }
+    // GNOME can have a legacy XEmbed tray before its StatusNotifier host is ready.
+    const auto bus = QDBusConnection::sessionBus();
+    return bus.interface() && bus.interface()->isServiceRegistered(tray_watcher_service).value();
+}
+#endif
 
 QString fs_name(const std::filesystem::path& path) {
 #ifdef _WIN32
@@ -269,21 +290,36 @@ int main(int argc, char** argv) {
         });
 
         QMenu tray_menu;
-        QSystemTrayIcon tray(icon);
-        if (QSystemTrayIcon::isSystemTrayAvailable()) {
-            tray_menu.addAction("Show tasks", &window, [&] { window.dispatch("show"); });
-            tray_menu.addAction("Quick add", &window, [&] { window.dispatch("quick"); });
-            tray_menu.addSeparator();
-            tray_menu.addAction("Quit UniTodo", &application, &QApplication::quit);
-            tray.setContextMenu(&tray_menu);
-            tray.setToolTip("UniTodo");
-            QObject::connect(&tray, &QSystemTrayIcon::activated, &window, [&](auto reason) {
+        tray_menu.addAction("Show tasks", &window, [&] { window.dispatch("show"); });
+        tray_menu.addAction("Quick add", &window, [&] { window.dispatch("quick"); });
+        tray_menu.addSeparator();
+        tray_menu.addAction("Quit UniTodo", &application, &QApplication::quit);
+        std::unique_ptr<QSystemTrayIcon> tray;
+        auto create_tray = [&] {
+            tray.reset();
+            tray = std::make_unique<QSystemTrayIcon>(icon);
+            tray->setContextMenu(&tray_menu);
+            tray->setToolTip("UniTodo");
+            QObject::connect(tray.get(), &QSystemTrayIcon::activated, &window, [&](auto reason) {
                 if (reason == QSystemTrayIcon::Trigger) window.dispatch("toggle");
             });
-            tray.show();
+            tray->show();
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+            if (QGuiApplication::platformName() == "xcb") window.set_tray_available(x11_tray_available());
+#endif
+        };
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+        QDBusServiceWatcher tray_watcher;
+        if (QGuiApplication::platformName() == "xcb") {
+            tray_watcher.setConnection(QDBusConnection::sessionBus());
+            tray_watcher.addWatchedService(tray_watcher_service);
+            // Qt chooses its X11 tray backend at construction.
+            QObject::connect(&tray_watcher, &QDBusServiceWatcher::serviceOwnerChanged, &window, create_tray);
         }
+#endif
+        create_tray();
 #ifdef _WIN32
-        Hotkeys hotkeys(window, tray);
+        Hotkeys hotkeys(window, *tray);
 #endif
         window.dispatch(command);
         return application.exec();

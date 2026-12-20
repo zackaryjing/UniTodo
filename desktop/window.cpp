@@ -829,6 +829,46 @@ void clear_transparent_x11_padding(QWidget* window, xcb_connection_t* connection
         xcb_clear_area(connection, false, id, 0, painted_size.height(), 0, 0);
     }
 }
+
+bool set_x11_window_state(QWidget* window, bool enabled, std::string_view first, std::string_view second = {}) {
+    auto* connection = x11_connection();
+    if (!connection || !window->windowHandle()) return false;
+    const auto id = static_cast<xcb_window_t>(window->windowHandle()->winId());
+    const auto intern = [connection](std::string_view name) {
+        return xcb_intern_atom(connection, false, static_cast<uint16_t>(name.size()), name.data());
+    };
+    const auto state_cookie = intern("_NET_WM_STATE");
+    const auto first_cookie = intern(first);
+    const auto second_cookie = second.empty() ? xcb_intern_atom_cookie_t{} : intern(second);
+    const auto geometry_cookie = xcb_get_geometry(connection, id);
+    const auto atom = [connection](xcb_intern_atom_cookie_t cookie) -> xcb_atom_t {
+        std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply(
+            xcb_intern_atom_reply(connection, cookie, nullptr), &std::free);
+        return reply ? reply->atom : xcb_atom_t{XCB_ATOM_NONE};
+    };
+    const auto state = atom(state_cookie);
+    const auto first_atom = atom(first_cookie);
+    const auto second_atom = second.empty() ? xcb_atom_t{XCB_ATOM_NONE} : atom(second_cookie);
+    std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry(
+        xcb_get_geometry_reply(connection, geometry_cookie, nullptr), &std::free);
+    if (!state || !first_atom || (!second.empty() && !second_atom) || !geometry) return false;
+
+    xcb_client_message_event_t event{};
+    event.response_type = XCB_CLIENT_MESSAGE;
+    event.format = 32;
+    event.window = id;
+    event.type = state;
+    event.data.data32[0] = enabled ? 1 : 0; // EWMH add or remove.
+    event.data.data32[1] = first_atom;
+    event.data.data32[2] = second_atom;
+    event.data.data32[3] = 1; // Application request.
+    xcb_send_event(connection, false, geometry->root,
+        XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+        reinterpret_cast<const char*>(&event));
+    xcb_flush(connection);
+    return true;
+}
+
 #endif
 
 #ifdef Q_OS_WIN
@@ -906,37 +946,10 @@ bool set_native_pin(QWidget* window, bool pinned) {
     return SetWindowPos(reinterpret_cast<HWND>(window->winId()), pinned ? HWND_TOPMOST : HWND_NOTOPMOST,
         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 #elif defined(UNITODO_XCB) && QT_CONFIG(xcb)
-    if (auto* connection = x11_connection(); connection && window->windowHandle()) {
-        constexpr char state_name[] = "_NET_WM_STATE";
-        constexpr char above_name[] = "_NET_WM_STATE_ABOVE";
-        auto id = static_cast<xcb_window_t>(window->windowHandle()->winId());
-        auto state_cookie = xcb_intern_atom(connection, false, sizeof(state_name) - 1, state_name);
-        auto above_cookie = xcb_intern_atom(connection, false, sizeof(above_name) - 1, above_name);
-        auto geometry_cookie = xcb_get_geometry(connection, id);
-        std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> state(
-            xcb_intern_atom_reply(connection, state_cookie, nullptr), &std::free);
-        std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> above(
-            xcb_intern_atom_reply(connection, above_cookie, nullptr), &std::free);
-        std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry(
-            xcb_get_geometry_reply(connection, geometry_cookie, nullptr), &std::free);
-        if (!state || !above || !geometry) return false;
-
-        xcb_client_message_event_t event{};
-        event.response_type = XCB_CLIENT_MESSAGE;
-        event.format = 32;
-        event.window = id;
-        event.type = state->atom;
-        event.data.data32[0] = pinned ? 1 : 0; // EWMH add or remove.
-        event.data.data32[1] = above->atom;
-        event.data.data32[3] = 1; // Application request.
-        xcb_send_event(connection, false, geometry->root,
-            XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
-            reinterpret_cast<const char*>(&event));
-        xcb_flush(connection);
-        return true;
-    }
-#endif
+    return set_x11_window_state(window, pinned, "_NET_WM_STATE_ABOVE");
+#else
     return false;
+#endif
 }
 
 }
@@ -1199,7 +1212,7 @@ void Window::set_pinned(bool pinned) {
     if (visible && set_native_pin(this, pinned_)) return;
     auto type = Qt::Window;
 #ifdef Q_OS_LINUX
-    if (QSystemTrayIcon::isSystemTrayAvailable()) type = Qt::Tool;
+    if (QGuiApplication::platformName() != "xcb" && QSystemTrayIcon::isSystemTrayAvailable()) type = Qt::Tool;
 #endif
     auto flags = type | Qt::FramelessWindowHint;
     if (pinned_) flags |= Qt::WindowStaysOnTopHint;
@@ -1448,9 +1461,22 @@ void Window::closeEvent(QCloseEvent* event) {
     event->ignore();
 }
 
+#if defined(UNITODO_XCB) && QT_CONFIG(xcb)
+void Window::set_tray_available(bool available) {
+    tray_available_ = available;
+    if (isVisible()) {
+        set_x11_window_state(this, tray_available_, "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER");
+    }
+}
+#endif
+
 void Window::showEvent(QShowEvent* event) {
 #if defined(UNITODO_XCB) && QT_CONFIG(xcb)
-    if (auto* surface = windowHandle()) set_transparent_x11_background(surface);
+    if (auto* surface = windowHandle(); surface && x11_connection()) {
+        set_transparent_x11_background(surface);
+        // Let Qt map the window before asking the window manager to update its state.
+        QTimer::singleShot(0, this, [this] { set_tray_available(tray_available_); });
+    }
 #endif
     QWidget::showEvent(event);
     poll_->start();
